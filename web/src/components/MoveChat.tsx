@@ -119,12 +119,12 @@ export function MoveChat() {
     const { data } = await fetchExplanation(ticker, window, asOfEnd);
     setContext({ ticker, name, window });
     // Replays stay hindsight-free: no web search, which would read later coverage.
-    const web = !asOfEnd && (data.foundInSources === false || hasEarlierCatalyst(data))
+    const web = !data.presentation && !asOfEnd && (data.foundInSources === false || hasEarlierCatalyst(data))
       ? { status: 'loading' as const } : undefined;
     return {
       web,
       text: asOfEnd ? `Here’s what EventAlpha had collected by the end of that window.`
-        : data.catalysts.length
+        : (data.presentation ? data.presentation.source === 'official' : data.catalysts.length > 0)
           ? `Here are possible drivers for ${ticker}, ${windowLabel(window.start, window.end)}.`
           : `Here’s the move analysis for ${ticker}, ${windowLabel(window.start, window.end)}.`,
       result: data,

@@ -33,7 +33,9 @@ python3 scripts/eval_move_explanations.py --responses /tmp/move-baseline.json
 The report scores the three-article shortlist, catalyst decisions, citation targets, required context,
 exchange-calendar closures, lookback eligibility, and evidence observed after the cutoff. It checks
 that return comparisons use the cited event as their anchor, start on or before that anchor, and
-end within the selected window. The TSLA case also checks the XLY and SPY benchmark selection.
+end within the selected window. A fresh capture requires the resolved API presentation. The grader
+checks its newest-first order, lookback eligibility, calendar anchor, and in-window behavior after
+a search failure. The TSLA case also checks the XLY and SPY benchmark selection.
 Candidate recall is computed for labeled IDs or URLs.
 A missing required release is a coverage failure. Compare saved runs using the
 same corpus, warehouse snapshot, and cutoff. The model-generated prose and the live web search
@@ -44,6 +46,8 @@ API integration fixtures cover an exact 1% boundary, a 0.1% net move with a larg
 spike, a holiday next to an open session, and an article with a publication time between two
 candle closes. The chat tests cover the precedence of web coverage over calendar context and the
 replacement of the selected-window returns with the article or release comparison.
+The backend presentation tests cover those source decisions directly, including replay behavior,
+uncited lookback context, and the selected release group.
 
 ## Presentation scoring
 

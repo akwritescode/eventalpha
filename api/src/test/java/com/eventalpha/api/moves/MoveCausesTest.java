@@ -96,7 +96,9 @@ class MoveCausesTest {
         when(jev.explainsMove(anyString(), any())).thenReturn(OptionalDouble.of(0.9));
         when(summarizer.reason(anyString(), anyString(), anyString())).thenReturn(Optional.empty());
         assertThat(causes.judge("SPY", START, END, MEASURED, List.of(RALLY))).isEmpty();
-        assertThat(cache).isEmpty();
+        assertThat(causes.judge("SPY", START, END, MEASURED, List.of(RALLY))).isEmpty();
+        verify(jev).explainsMove(anyString(), any());
+        verify(summarizer, org.mockito.Mockito.times(2)).reason(anyString(), anyString(), anyString());
     }
 
     @Test
@@ -140,5 +142,37 @@ class MoveCausesTest {
         assertThat(MoveCauses.describeMove(Instant.parse("2026-07-20T16:00:00Z"),
                 Instant.parse("2026-07-20T18:00:00Z"), Direction.DOWN, null))
                 .isEqualTo("fell between 2026-07-20T12:00:00-04:00 and 2026-07-20T14:00:00-04:00 (Eastern time)");
+    }
+
+    @Test
+    void simultaneousIdenticalJudgmentsShareOneJevCall() throws Exception {
+        var release = new java.util.concurrent.CountDownLatch(1);
+        when(jev.explainsMove(anyString(), any())).thenAnswer(invocation -> {
+            release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            return OptionalDouble.of(0.9);
+        });
+        when(summarizer.reason(anyString(), anyString(), anyString())).thenReturn(Optional.of("delayed tariffs"));
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(() -> causes.judge("SPY", START, END, MEASURED, List.of(RALLY)));
+            var second = pool.submit(() -> causes.judge("SPY", START, END, MEASURED, List.of(RALLY)));
+            Thread.sleep(200); // both requests are waiting on the same in-flight judgment
+            release.countDown();
+            assertThat(first.get()).hasSize(1);
+            assertThat(second.get()).hasSize(1);
+        }
+        verify(jev, org.mockito.Mockito.times(1)).explainsMove(anyString(), any());
+    }
+
+    @Test
+    void aJevScoreIsKeptWhileReasonExtractionIsRetried() {
+        when(jev.explainsMove(anyString(), any())).thenReturn(OptionalDouble.of(0.9));
+        when(summarizer.reason(anyString(), anyString(), anyString()))
+                .thenReturn(Optional.empty(), Optional.of("delayed tariffs"));
+
+        assertThat(causes.judge("SPY", START, END, MEASURED, List.of(RALLY))).isEmpty(); // no grounded reason yet
+        assertThat(causes.judge("SPY", START, END, MEASURED, List.of(RALLY))).singleElement()
+                .satisfies(c -> assertThat(c.reason()).isEqualTo("delayed tariffs"));
+        verify(jev, org.mockito.Mockito.times(1)).explainsMove(anyString(), any()); // scored once
+        verify(summarizer, org.mockito.Mockito.times(2)).reason(anyString(), anyString(), anyString());
     }
 }

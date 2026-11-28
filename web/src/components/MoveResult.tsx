@@ -16,6 +16,7 @@ type Evidence = {
   timing: 'before' | 'during' | 'after';
   status: 'original_source' | 'verified_discovery' | 'unverified_lead' | 'economic_release' | 'market_commentary' | 'explains_move';
   causeScore?: number | null; // JEV's probability that the article explains the move
+  sentiment?: 'bullish' | 'bearish' | 'neutral' | null;
   originalId: string | null;
   verifiedAt: string | null;
 };
@@ -41,6 +42,16 @@ export type Explanation = {
   windowSummary?: string;
   catalystComparison?: ReturnComparison | null;
   economicComparison?: ReturnComparison | null;
+  presentation?: {
+    source: MoveContext['kind'];
+    timeline: Evidence[];
+    calendar: Evidence[];
+    comparison: ReturnComparison | null;
+    webAnswer: WebAnswer | null;
+    webFailed: boolean;
+    noCatalyst: boolean;
+    summary: string;
+  } | null;
 };
 
 const eastern = (options: Intl.DateTimeFormatOptions) =>
@@ -72,6 +83,11 @@ const timing: Record<Evidence['timing'], { label: string; color: string }> = {
   before: { label: 'Before', color: T.fgSecondary },
   during: { label: 'During', color: T.amber },
   after: { label: 'After · later context', color: T.fgMuted },
+};
+const articleSentiment = {
+  bullish: { label: 'Bullish', color: T.up },
+  bearish: { label: 'Bearish', color: T.down },
+  neutral: { label: 'Neutral', color: T.fgSecondary },
 };
 
 function Returns({ result, context }: { result: Explanation; context: MoveContext }) {
@@ -149,8 +165,8 @@ function Returns({ result, context }: { result: Explanation; context: MoveContex
   );
 }
 
-function Timeline({ items, anchor }: { items: Evidence[]; anchor: string }) {
-  const newestFirst = [...items].sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
+function Timeline({ items, anchor, ordered = false }: { items: Evidence[]; anchor: string; ordered?: boolean }) {
+  const newestFirst = ordered ? items : [...items].sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
   const visibleIds = new Set(items.map(item => item.id));
   return (
     <Box component="ol" sx={{ listStyle: 'none', pl: 0, my: 0 }}>
@@ -167,6 +183,11 @@ function Timeline({ items, anchor }: { items: Evidence[]; anchor: string }) {
             <Typography variant="caption" color={item.status === 'explains_move' ? 'primary' : 'text.secondary'}>
               {labels[item.status]}{item.causeScore != null ? ` · JEV ${item.causeScore.toFixed(2)}` : ''}
             </Typography>
+            {item.sentiment && articleSentiment[item.sentiment] && (
+              <Pill title="Article sentiment" tone={{
+                fg: articleSentiment[item.sentiment].color, bg: alpha(articleSentiment[item.sentiment].color, 0.12),
+              }}>{articleSentiment[item.sentiment].label}</Pill>
+            )}
           </Stack>
           <Typography sx={{ mt: 0.25 }}>
             {!isXPost(item) && /^https?:\/\//i.test(item.url)
@@ -193,8 +214,10 @@ function Timeline({ items, anchor }: { items: Evidence[]; anchor: string }) {
   );
 }
 
-function EconomicCalendar({ releases, anchor, since }: { releases: Evidence[]; anchor: string; since?: string }) {
-  const nearby = releases.find(item => item.publishedAt === since)
+function EconomicCalendar({ releases, anchor, since, ordered }: {
+  releases: Evidence[]; anchor: string; since?: string; ordered: boolean;
+}) {
+  const nearby = ordered ? releases[0] : releases.find(item => item.publishedAt === since)
     ?? releases.find(item => item.timing === 'during') ?? releases[releases.length - 1];
   const names = Array.from(new Set(releases.filter(item => item.publishedAt === nearby.publishedAt)
     .map(item => item.title.match(/\(([^()]+)\)$/)?.[1] ?? item.title)));
@@ -208,7 +231,7 @@ function EconomicCalendar({ releases, anchor, since }: { releases: Evidence[]; a
           {relation[nearby.timing]} · {name}, {calendarStamp.format(new Date(nearby.publishedAt))}
         </Typography>
       </Typography>
-      <Box sx={{ mt: 1 }}><Timeline items={releases} anchor={anchor} /></Box>
+      <Box sx={{ mt: 1 }}><Timeline items={releases} anchor={anchor} ordered={ordered} /></Box>
     </Box>
   );
 }
@@ -247,6 +270,10 @@ export function hasEarlierCatalyst(result: Explanation) {
   return Boolean(at && Date.parse(at) < Date.parse(result.start));
 }
 
+function webFoundNothing(web?: WebSearch) {
+  return web?.status === 'done' && web.answer.available && !web.answer.answer;
+}
+
 type MoveContext = { kind: 'official' | 'web' | 'calendar' | 'window'; comparison?: ReturnComparison | null };
 
 function displayedPrices(result: Explanation, context: MoveContext) {
@@ -254,6 +281,7 @@ function displayedPrices(result: Explanation, context: MoveContext) {
 }
 
 function moveContext(result: Explanation, web?: WebSearch): MoveContext {
+  if (result.presentation) return { kind: result.presentation.source, comparison: result.presentation.comparison };
   if (result.catalysts.length && !hasEarlierCatalyst(result)) {
     return { kind: 'official', comparison: result.catalystComparison };
   }
@@ -261,6 +289,8 @@ function moveContext(result: Explanation, web?: WebSearch): MoveContext {
     return { kind: 'web', comparison: web.answer.comparison };
   }
   if (web?.status === 'loading') return { kind: 'window' };
+  const replay = Date.parse(result.asOf) <= Date.parse(result.end);
+  if (!webFoundNothing(web) && !replay) return { kind: 'window' };
   if (result.catalysts.length) return { kind: 'official', comparison: result.catalystComparison };
   if (result.economicComparison || (result.lookbackEligible === undefined
     && result.timeline.some(item => item.status === 'economic_release'))) {
@@ -313,18 +343,34 @@ export function MoveResult({ result, web }: { result: Explanation; web?: WebSear
     && Date.parse(result.end) === Date.parse(demo.end);
   const replayed = Date.parse(result.asOf) <= Date.parse(result.end);
   const context = moveContext(result, web);
-  const evidence = result.timeline.filter(item => item.status !== 'economic_release'
-    && (item.timing !== 'before' || (context.kind !== 'web' && result.lookbackEligible !== false))
+  const presented = result.presentation;
+  const shownWeb = presented
+    ? presented.webAnswer ? { status: 'done' as const, answer: presented.webAnswer }
+      : presented.webFailed ? { status: 'failed' as const } : undefined
+    : web;
+  const showEarlierEvidence = result.lookbackEligible !== false && (
+    context.kind === 'official' ? hasEarlierCatalyst(result)
+      : context.kind === 'web' ? Boolean(web?.status === 'done' && web.answer.publishedAt
+        && Date.parse(web.answer.publishedAt) < Date.parse(result.start))
+        : webFoundNothing(web) || replayed
+  );
+  const evidence = presented?.timeline ?? result.timeline.filter(item => item.status !== 'economic_release'
+    && (item.timing !== 'before' || showEarlierEvidence)
     && (context.kind === 'official' || item.status !== 'explains_move'));
-  const releases = context.kind === 'calendar' ? result.timeline.filter(item => item.status === 'economic_release') : [];
+  const releaseAt = context.comparison?.since;
+  const releases = presented?.calendar ?? (context.kind === 'calendar'
+    ? result.timeline.filter(item => item.status === 'economic_release'
+      && (!releaseAt || Date.parse(item.publishedAt) === Date.parse(releaseAt)))
+    : []);
   // Saved and current API responses can include conclusions and calendar prose in the summary.
-  const priceSummary = context.kind !== 'official' && !context.comparison
+  const priceSummary = presented ? (context.kind === 'official' ? '' : presented.summary)
+    : context.kind !== 'official' && !context.comparison
     ? result.windowSummary ?? (result.catalysts.length ? '' : result.summary
       .replace(/(^| )No verified catalyst found (?:for this move|in EventAlpha's sources)\.(?= |$)/, '')
       .replace(/(^| )Economic calendar: [^.]+\.(?= |$)/, '')
       .trim())
     : '';
-  const noCatalyst = context.kind === 'window' && web?.status !== 'failed' && web?.status !== 'loading';
+  const noCatalyst = presented?.noCatalyst ?? (context.kind === 'window' && web?.status !== 'failed' && web?.status !== 'loading');
   const source = (id: string) => <Link href={`#move-${anchor}-${id}`} underline="hover">source</Link>;
 
   return (
@@ -344,7 +390,7 @@ export function MoveResult({ result, web }: { result: Explanation; web?: WebSear
         <Box sx={{ mt: 2, pl: 1.5, py: 0.5, borderLeft: `3px solid ${T.amber}` }}>
           <Typography variant="overline" color="text.secondary">What we found</Typography>
           <Typography>
-            {result.summary}
+            {presented?.summary ?? result.summary}
             {result.catalysts.length === 1 && <> ({source(result.catalysts[0].evidenceId)})</>}
           </Typography>
           {result.catalysts.length > 1 && (
@@ -356,15 +402,16 @@ export function MoveResult({ result, web }: { result: Explanation; web?: WebSear
       )}
 
       {priceSummary && <Typography variant="body2" sx={{ mt: 1 }}>{priceSummary}</Typography>}
-      {web && (context.kind !== 'official' || web.status === 'failed') && <WebSection web={web} />}
+      {shownWeb && (context.kind !== 'official' || shownWeb.status === 'failed') && <WebSection web={shownWeb} />}
 
       {evidence.length > 0 && (
         <>
           <Typography variant="overline" component="h3" color="text.secondary" sx={{ display: 'block', mt: 2 }}>Evidence timeline</Typography>
-          <Timeline items={evidence} anchor={anchor} />
+          <Timeline items={evidence} anchor={anchor} ordered={Boolean(presented)} />
         </>
       )}
-      {releases.length > 0 && <EconomicCalendar releases={releases} anchor={anchor} since={context.comparison?.since} />}
+      {releases.length > 0 && <EconomicCalendar releases={releases} anchor={anchor}
+        since={context.comparison?.since} ordered={Boolean(presented)} />}
       {noCatalyst && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }} aria-live="polite">
         No verified catalyst found.
       </Typography>}

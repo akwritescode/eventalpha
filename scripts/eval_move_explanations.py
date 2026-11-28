@@ -23,10 +23,13 @@ def instant(value: str) -> datetime:
 
 def fetch(base_url: str, case: dict) -> dict:
     ticker = quote(case["ticker"], safe="")
-    query = urlencode({field: case[field] for field in WINDOW_FIELDS})
+    query = urlencode({**{field: case[field] for field in WINDOW_FIELDS}, "resolve": "true"})
     url = f"{base_url.rstrip('/')}/api/v1/tickers/{ticker}/move-explanation?{query}"
     with urlopen(url, timeout=90) as response:
-        return json.load(response)["data"]
+        data = json.load(response)["data"]
+    if not data.get("presentation"):
+        raise ValueError(f"{case['id']}: API did not return a resolved presentation")
+    return data
 
 
 def grade(case: dict, result: dict) -> dict:
@@ -99,6 +102,13 @@ def grade(case: dict, result: dict) -> dict:
         for price in comparison["priceMoves"]
     )
     expected_economic_anchor = case.get("expectedEconomicComparisonAt")
+    presentation = result.get("presentation")
+    visible_times = [instant(item["publishedAt"]) for item in presentation["timeline"]] if presentation else []
+    visible_earlier = any(at < start for at in visible_times)
+    selected_source = presentation["source"] if presentation else None
+    visible_calendar = presentation["calendar"] if presentation else []
+    visible_comparison = presentation["comparison"] if presentation else None
+    resolved_anchor = instant(visible_comparison["since"]) if visible_comparison else None
     return {
         "window_matches": result["ticker"] == case["ticker"]
         and all(instant(result[field]) == instant(case[field]) for field in WINDOW_FIELDS),
@@ -127,6 +137,18 @@ def grade(case: dict, result: dict) -> dict:
         "benchmarks_match_label": "expectedBenchmarks" not in case
         or set(result.get("benchmarks", [])) == set(case["expectedBenchmarks"]),
         "context_anchors_valid": context_anchors_valid,
+        "visible_timeline_newest_first": visible_times == sorted(visible_times, reverse=True),
+        "visible_lookback_eligible": not visible_earlier or lookback_eligible is True,
+        "visible_in_window_explanation_excludes_lookback": not visible_earlier
+        or selected_source not in {"official", "web"}
+        or (resolved_anchor is not None and resolved_anchor < start),
+        "visible_calendar_matches_anchor": (selected_source == "calendar") == bool(visible_calendar)
+        and all(
+            item["id"] in eligible_ids and instant(item["publishedAt"]) == resolved_anchor for item in visible_calendar
+        ),
+        "failed_search_stays_in_window": not presentation
+        or not presentation["webFailed"]
+        or (selected_source == "window" and not visible_earlier and not visible_calendar),
         "comparison_bounds_valid": comparison_bounds_valid,
         "economic_anchor_matches_label": expected_economic_anchor is None
         or (

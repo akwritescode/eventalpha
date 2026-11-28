@@ -7,9 +7,38 @@ import com.anthropic.models.messages.TextBlock;
 import com.anthropic.models.messages.TextCitation;
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class WebMoveSearchTest {
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void cachesCitedExcerptsForOverlappingWindowsAndRequiresADateForLookback() {
+        var redis = org.mockito.Mockito.mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+        org.springframework.data.redis.core.ZSetOperations<String, String> index =
+                org.mockito.Mockito.mock(org.springframework.data.redis.core.ZSetOperations.class);
+        org.mockito.Mockito.when(redis.opsForZSet()).thenReturn(index);
+        var web = new WebMoveSearch("", "test", redis);
+        var answer = WebMoveSearch.parse(List.of(cited("Reports attributed the rise to guidance.",
+                "https://example.com/report", "Guidance", "Shares rose after the guidance announcement on April 15.")));
+        Instant start = Instant.parse("2025-04-15T14:00:00Z");
+        Instant end = start.plusSeconds(3600);
+        String key = "eventalpha:move-web-articles:v1:NVDA";
+        web.rememberArticles("NVDA", answer, start, end);
+        var saved = org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.Mockito.verify(index).add(org.mockito.ArgumentMatchers.eq(key), saved.capture(),
+                org.mockito.ArgumentMatchers.eq((double) end.toEpochMilli()));
+        org.mockito.Mockito.when(index.reverseRangeByScore(org.mockito.ArgumentMatchers.eq(key),
+                org.mockito.ArgumentMatchers.anyDouble(), org.mockito.ArgumentMatchers.anyDouble(),
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong()))
+                .thenReturn(Set.of(saved.getValue()));
+
+        assertThat(web.cachedArticles("NVDA", start.plusSeconds(1800), end.plusSeconds(600), false))
+                .containsExactlyElementsOf(answer.articles());
+        assertThat(web.cachedArticles("NVDA", start.plusSeconds(1800), end.plusSeconds(600), true)).isEmpty();
+        assertThat(web.cachedArticles("NVDA", end.plusSeconds(1), end.plusSeconds(600), false)).isEmpty();
+    }
 
     private static TextBlock cited(String text, String url, String title) {
         return cited(text, url, title, "…");
@@ -38,6 +67,57 @@ class WebMoveSearchTest {
 
     private static TextBlock plain(String text) {
         return TextBlock.builder().text(text).citations(List.of()).build();
+    }
+
+    @Test
+    void reusedArticleRequiresAGroundedQuoteAndRetainsItsOwnCitation() {
+        var source = new WebMoveSearch.Source("Delivery report", "https://example.com/deliveries");
+        var article = new WebMoveSearch.CitedArticle(source, null, "The stock rose after the delivery announcement.");
+        assertThat(WebMoveSearch.reusedAnswer("1\nReports attributed the rally to deliveries.\nThe stock rose after the delivery announcement.",
+                List.of(article))).hasValueSatisfying(answer -> {
+                    assertThat(answer.sources()).containsExactly(source);
+                    assertThat(answer.publishedAt()).isNull();
+                });
+        assertThat(WebMoveSearch.reusedAnswer("1\nReports cited tariffs.\nThe stock rose after tariffs.", List.of(article)))
+                .isEmpty();
+    }
+
+    @Test
+    void reusedArticleRejectsNoneMalformedAndOutOfRangeReviews() {
+        var article = new WebMoveSearch.CitedArticle(new WebMoveSearch.Source("Report", "https://example.com/r"), null,
+                "The stock rose after the delivery announcement.");
+        for (String review : new String[] {
+                "NONE",
+                "1\nReports attributed the rally to deliveries.", // no quote line
+                "2\nReports attributed the rally to deliveries.\nThe stock rose after the delivery announcement.",
+                "5\nReports attributed the rally to deliveries.\nThe stock rose after the delivery announcement.",
+                "one\nReports attributed the rally to deliveries.\nThe stock rose after the delivery announcement.",
+                "1\n\nThe stock rose after the delivery announcement."}) {
+            assertThat(WebMoveSearch.reusedAnswer(review, List.of(article))).as(review).isEmpty();
+        }
+    }
+
+    @Test
+    void aQuotedSupportingLineStillMatchesTheExcerpt() {
+        var article = new WebMoveSearch.CitedArticle(new WebMoveSearch.Source("Report", "https://example.com/r"), null,
+                "XQZR jumped about 6% after the company won a multiyear contract.");
+        for (String quote : new String[] {
+                "\"XQZR jumped about 6% after the company won a multiyear contract.\"",
+                "“XQZR jumped about 6% after the company won a multiyear contract.”"}) {
+            assertThat(WebMoveSearch.reusedAnswer("1\nReports attributed the jump to a contract win.\n" + quote,
+                    List.of(article))).as(quote).isPresent();
+        }
+        // Stripping quotation marks never makes an unsupported quote pass.
+        assertThat(WebMoveSearch.reusedAnswer("1\nReports cited tariffs.\n\"XQZR jumped after tariffs.\"", List.of(article)))
+                .isEmpty();
+    }
+
+    @Test
+    void reviewingWithoutAClientOrArticlesNeverCallsAModel() {
+        var web = new WebMoveSearch("", "test", null);
+        var article = new WebMoveSearch.CitedArticle(new WebMoveSearch.Source("Report", "https://example.com/r"), null, "x");
+        assertThat(web.reviewArticles("SPY rose", List.of(article))).isEmpty();
+        assertThat(web.reviewArticles("SPY rose", List.of())).isEmpty();
     }
 
     @Test

@@ -133,3 +133,30 @@ def test_closed_window_rejects_earlier_coverage_and_requires_calendar_message():
     assert grades["market_closure_matches_label"]
     assert grades["benchmarks_match_label"]
     assert not grades["lookback_policy_valid"]
+
+
+def test_resolved_presentation_rejects_older_context_for_an_in_window_web_explanation_or_failure():
+    earlier = {**source("article:1"), "publishedAt": "2026-11-25T10:59:00-05:00"}
+    now = source("article:2")
+    case = {**WINDOW, "expected": "abstain"}
+    result = {
+        **WINDOW,
+        "timeline": [earlier, now],
+        "candidateEvidenceIds": [],
+        "catalysts": [],
+        "lookbackEligible": True,
+        "presentation": {
+            "source": "web",
+            "timeline": [earlier, now],
+            "calendar": [],
+            "comparison": {"since": START, "priceMoves": []},
+            "webFailed": False,
+        },
+    }
+    grades = grade(case, result)
+    assert not grades["visible_timeline_newest_first"]
+    assert not grades["visible_in_window_explanation_excludes_lookback"]
+    result["presentation"].update(source="window", comparison=None, webFailed=True)
+    assert not grade(case, result)["failed_search_stays_in_window"]
+    result["presentation"]["timeline"] = [now]
+    assert grade(case, result)["failed_search_stays_in_window"]

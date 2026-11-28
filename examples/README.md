@@ -56,7 +56,10 @@ backfills standard Eastern times for recognized legacy FRED releases. Date-only 
 known time remain on the calendar and are omitted from intraday explanations.
 
 When the warehouse has no in-window catalyst, the web app asks
-`GET /api/v1/tickers/{ticker}/move-web-search`. Claude searches the selected window first. Cited
+`GET /api/v1/tickers/{ticker}/move-explanation?resolve=true` to resolve the evidence on the server.
+The server checks the selected window first and only then tries eligible earlier coverage. Recent
+cited excerpts can be reviewed for overlapping windows before another web search. The service
+checks their attribution against the new window. Cited
 coverage appears under **From the web**, with a publication time when the citation supports it.
 Economic calendar context appears only after the ticker-specific evidence checks yield no cause.
 Uncited answers are dropped, replays never search, and results are cached for a day and limited to

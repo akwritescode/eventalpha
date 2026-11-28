@@ -88,18 +88,17 @@ class MoveRepository {
             )
             SELECT 'article:' || id AS id, source, title, url, published_at, ingested_at AS first_seen_at,
                    'original_source' AS status, NULL AS original_id, NULL::timestamptz AS verified_at,
-                   CASE WHEN score.materiality >= 2.5 AND score.company_specific >= 0.8
-                        THEN score.scored_at ELSE updated_at END AS available_at,
-                   CASE WHEN score.materiality >= 2.5 AND score.company_specific >= 0.8
+                   GREATEST(score.scored_at, a.updated_at) AS available_at,
+                   CASE WHEN a.direct_match AND a.published_at <= :windowEnd
+                             AND a.source IN ('sec_edgar', 'rss:prnewswire_all', 'rss:prnewswire_earnings')
+                             AND score.materiality >= 2.5 AND score.company_specific >= 0.8
                         THEN score.materiality END AS catalyst_materiality,
-                   a.body, a.content_hash, a.direct_match
+                   a.body, a.content_hash, a.direct_match, score.sentiment
             FROM visible_articles a
             LEFT JOIN LATERAL (
-                SELECT s.materiality, s.company_specific, s.scored_at
+                SELECT s.materiality, s.company_specific, s.scored_at, s.sentiment
                 FROM article_scores s
-                WHERE a.direct_match
-                  AND (a.source = 'sec_edgar' OR a.source IN ('rss:prnewswire_all', 'rss:prnewswire_earnings'))
-                  AND a.published_at <= :windowEnd AND s.article_id = a.id
+                WHERE s.article_id = a.id
                   AND s.scored_at BETWEEN a.updated_at AND :cutoff
                 ORDER BY s.scored_at DESC, s.model, s.questions_version
                 LIMIT 1
@@ -111,7 +110,7 @@ class MoveRepository {
                    'article:' || a.id,
                    CASE WHEN a.id IS NOT NULL THEN x.verified_at END,
                    CASE WHEN a.id IS NULL THEN x.first_seen_at ELSE GREATEST(x.verified_at, a.updated_at) END, NULL,
-                   NULL, NULL, false
+                   NULL, NULL, false, NULL
             FROM x_leads x
             LEFT JOIN visible_articles a ON a.id = x.article_id AND a.content_hash = x.article_content_hash
                 AND a.published_at <= :cutoff AND a.ingested_at <= :cutoff AND a.updated_at <= :cutoff
@@ -202,7 +201,8 @@ class MoveRepository {
 
     /** causeScore: JEV's probability that the article explains the move, when it was asked. */
     record Evidence(String id, String source, String title, String url, Instant publishedAt, Instant firstSeenAt,
-                    String timing, String status, String originalId, Instant verifiedAt, Double causeScore) {}
+                    String timing, String status, String originalId, Instant verifiedAt, Double causeScore,
+                    String sentiment) {}
 
     record Catalyst(String summary, String evidenceId) {}
 
@@ -222,7 +222,13 @@ class MoveRepository {
                        List<String> benchmarks, SectorMovers sectorMovers, boolean foundInSources,
                        List<String> candidateEvidenceIds, String priceUnavailableReason,
                        boolean lookbackEligible, String windowSummary, ReturnComparison catalystComparison,
-                       ReturnComparison economicComparison) {}
+                       ReturnComparison economicComparison, MovePresentation presentation) {
+        Explanation withPresentation(MovePresentation visible) {
+            return new Explanation(ticker, start, end, asOf, summary, catalysts, timeline, priceMoves, benchmarks,
+                    sectorMovers, foundInSources, candidateEvidenceIds, priceUnavailableReason, lookbackEligible,
+                    windowSummary, catalystComparison, economicComparison, visible);
+        }
+    }
 
     private record TimelineRow(Evidence evidence, Instant availableAt, Double catalystMateriality, String body,
                                String contentHash, boolean directMatch) {}
@@ -230,6 +236,10 @@ class MoveRepository {
     private record PriceRow(PriceMove move, Instant availableAt) {}
 
     ApiResponse<Explanation> explain(String ticker, Instant start, Instant end, Instant cutoff) {
+        return explain(ticker, start, end, cutoff, true);
+    }
+
+    ApiResponse<Explanation> explain(String ticker, Instant start, Instant end, Instant cutoff, boolean includeEarlier) {
         Instant floor = lookbackFloor(start);
         var benchmarks = MoveBenchmarks.forTicker(ticker);
         var prices = priceMoves(ticker, start, end, cutoff);
@@ -238,7 +248,8 @@ class MoveRepository {
         var windowOpen = tickerMove == null ? null : new PriceClose(tickerMove.measuredStart(), tickerMove.startPrice());
         var path = windowOpen == null ? List.<Candle>of() : path(ticker, start, end, cutoff);
         boolean lookbackEligible = materialExcursion(tickerMove, path);
-        Instant catalystFloor = lookbackEligible ? start.minus(CONTEXT) : start;
+        boolean searchEarlier = lookbackEligible && includeEarlier;
+        Instant catalystFloor = searchEarlier ? start.minus(CONTEXT) : start;
         var rows = jdbc.sql(TIMELINE)
                 .param("ticker", ticker)
                 .param("includeMarketNews", INDEX_ETFS.contains(ticker))
@@ -255,7 +266,7 @@ class MoveRepository {
                     var evidence = new Evidence(rs.getString("id"), rs.getString("source"), rs.getString("title"),
                             rs.getString("url"), published, Sql.instant(rs, "first_seen_at"), timing,
                             commentary ? "market_commentary" : rs.getString("status"), rs.getString("original_id"),
-                            Sql.instant(rs, "verified_at"), null);
+                            Sql.instant(rs, "verified_at"), null, rs.getString("sentiment"));
                     return new TimelineRow(evidence, Sql.instant(rs, "available_at"),
                             commentary ? null : Sql.nullableDouble(rs, "catalyst_materiality"),
                             rs.getString("body"), rs.getString("content_hash"), rs.getBoolean("direct_match"));
@@ -293,7 +304,7 @@ class MoveRepository {
 
         var releases = releases(lookbackEligible ? floor : start, end, cutoff, start, end);
         // No verified catalyst: ask JEV whether nearby articles explain the move (title + body).
-        var shortlist = candidates(rows, lookbackEligible ? floor : start);
+        var shortlist = candidates(rows, searchEarlier ? floor : start);
         var measured = tickerMove == null ? null : new MoveCauses.MeasuredReturn(tickerMove.measuredStart(),
                 tickerMove.measuredEnd(), tickerMove.returnPercent());
         var found = List.<MoveCauses.Cause>of();
@@ -304,7 +315,7 @@ class MoveRepository {
                     shortlist.stream().filter(c -> inWindow.contains(c.evidenceId())).toList());
             if (found.isEmpty()) {
                 catalysts = List.copyOf(grouped.values());
-                if (catalysts.isEmpty() && lookbackEligible) {
+                if (catalysts.isEmpty() && searchEarlier) {
                     found = judge(ticker, start, end, measured,
                             shortlist.stream().filter(c -> !inWindow.contains(c.evidenceId())).toList());
                 }
@@ -314,7 +325,7 @@ class MoveRepository {
                 MoveCauses.Cause::probability));
         articleTimeline = articleTimeline.stream().map(e -> scores.containsKey(e.id())
                 ? new Evidence(e.id(), e.source(), e.title(), e.url(), e.publishedAt(), e.firstSeenAt(), e.timing(),
-                        "explains_move", e.originalId(), e.verifiedAt(), scores.get(e.id()))
+                        "explains_move", e.originalId(), e.verifiedAt(), scores.get(e.id()), e.sentiment())
                 : e).toList();
         var timeline = Stream.concat(articleTimeline.stream(), releases.stream().map(ReleaseRow::evidence))
                 .sorted(Comparator.comparing(Evidence::publishedAt).thenComparing(Evidence::id)).toList();
@@ -346,7 +357,7 @@ class MoveRepository {
                 displayMoves(ticker, benchmarks, moves), benchmarks, sectorMovers, !catalysts.isEmpty(),
                 shortlist.stream().map(MoveCauses.Candidate::evidenceId).toList(),
                 tickerMove == null ? marketClosure(start, end) : null, lookbackEligible, MoveNarrative.windowSummary(narrative),
-                returnsSince(ticker, catalystAt, end, cutoff), returnsSince(ticker, economicAt, end, cutoff)), freshness);
+                returnsSince(ticker, catalystAt, end, cutoff), returnsSince(ticker, economicAt, end, cutoff), null), freshness);
     }
 
     private List<MoveCauses.Cause> judge(String ticker, Instant start, Instant end,
@@ -470,7 +481,7 @@ class MoveRepository {
                             "macro", title.equalsIgnoreCase(name) ? title : title + " (" + name + ")",
                             releaseUrl(rs.getString("source"), rs.getString("event_key"), title), at,
                             Sql.instant(rs, "fetched_at"), timing,
-                            "economic_release", null, null, null);
+                            "economic_release", null, null, null, null);
                     return new ReleaseRow(new Release(name, at, rs.getString("importance").equals("high")), evidence);
                 }).list();
     }

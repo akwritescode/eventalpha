@@ -14,6 +14,8 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -53,9 +55,13 @@ class MoveController {
             @RequestParam OffsetDateTime end,
             @RequestParam(defaultValue = "false") boolean inWindowOnly,
             HttpServletRequest http) {
+        return searchWeb(ticker, start, end, http, Instant.now(), () -> !inWindowOnly);
+    }
+
+    private ResponseEntity<ApiResponse<WebMoveSearch.WebAnswer>> searchWeb(String ticker, OffsetDateTime start,
+            OffsetDateTime end, HttpServletRequest http, Instant now, BooleanSupplier searchEarlier) {
         Instant windowStart = start.toInstant();
         Instant windowEnd = end.toInstant();
-        Instant now = Instant.now();
         checkWindow(windowStart, windowEnd);
         if (windowEnd.isAfter(now)) {
             throw new IllegalArgumentException("Web search covers windows that have already ended.");
@@ -66,26 +72,20 @@ class MoveController {
         String symbol = ticker.toUpperCase(Locale.ROOT);
         var windowMove = repo.windowMove(symbol, windowStart, windowEnd, now);
         boolean material = repo.canLookBack(symbol, windowStart, windowEnd, now, windowMove);
-        String moved = windowMove
-                .map(m -> m.returnPercent().signum() == 0 ? "was flat"
-                        : (m.returnPercent().signum() > 0 ? "rose " : "fell ") + m.returnPercent().abs()
-                                .setScale(1, RoundingMode.HALF_UP).toPlainString() + "%")
-                .orElse("has no measured price change available");
-        String move = symbol + " " + moved + " between " + WHEN.format(windowStart) + " and " + WHEN.format(windowEnd)
-                + " ET (window starting " + DAY.format(windowStart) + ", ending " + DAY.format(windowEnd) + ")";
+        String move = describeMove(symbol, windowMove, windowStart, windowEnd);
         if (material && windowMove.filter(m -> m.returnPercent().abs().compareTo(BigDecimal.ONE) <= 0).isPresent()) {
             move += ". The price moved more than 1% from its starting price during the window"
                     + "; look for coverage of that intrawindow move";
         }
         String key = symbol + ":" + windowStart.getEpochSecond() + ":" + windowEnd.getEpochSecond();
         var inWindow = new PublicationRange(windowStart, windowEnd, false);
-        var first = searchScope(key, move, inWindow, http, false);
+        var first = searchScope(symbol, key, move, inWindow, http, false);
         if (first.status() != HttpStatus.OK) return first.response(now);
         var answer = first.answer();
-        if (!inWindowOnly && material && answer.answer() == null) {
+        if (material && answer.answer() == null && searchEarlier.getAsBoolean()) {
             var earlier = new PublicationRange(repo.lookbackFloor(windowStart), windowStart, true);
             // The same request can make one follow-up lookup after it has cleared the limit.
-            var fallback = searchScope(key, move, earlier, http, first.performed());
+            var fallback = searchScope(symbol, key, move, earlier, http, first.performed());
             if (fallback.status() != HttpStatus.OK) return fallback.response(now);
             answer = fallback.answer();
         }
@@ -95,7 +95,7 @@ class MoveController {
         return ResponseEntity.ok(ApiResponse.of(answer, now));
     }
 
-    private record PublicationRange(Instant start, Instant end, boolean beforeWindow) {
+    record PublicationRange(Instant start, Instant end, boolean beforeWindow) {
         String describe() {
             return " Publication range: " + start + " through " + end
                     + (beforeWindow ? " (end exclusive). Confirm an exact publication timestamp." : " (inclusive).");
@@ -117,7 +117,7 @@ class MoveController {
         }
     }
 
-    private SearchAttempt searchScope(String key, String move,
+    private SearchAttempt searchScope(String ticker, String key, String move,
             PublicationRange range, HttpServletRequest request, boolean alreadyLimited) {
         String prompt = move + "." + range.describe();
         var cached = web.cachedAnswer(key, prompt);
@@ -126,13 +126,42 @@ class MoveController {
         if (retryAfter > 0) {
             return new SearchAttempt(WebMoveSearch.WebAnswer.none(true), HttpStatus.TOO_MANY_REQUESTS, false, retryAfter);
         }
+        var reused = web.reuseArticles(ticker, key, prompt, range.start(),
+                range.beforeWindow() ? range.end().minusNanos(1) : range.end(), range.beforeWindow());
+        if (reused.isPresent() && range.accepts(reused.get())) {
+            return new SearchAttempt(reused.get(), HttpStatus.OK, true, 0);
+        }
         var answer = web.search(key, prompt);
+        if (range.accepts(answer)) web.rememberArticles(ticker, answer, range.start(), range.end());
         return new SearchAttempt(accepted(answer, range),
                 answer.available() ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE, true, 0);
     }
 
     private static WebMoveSearch.WebAnswer accepted(WebMoveSearch.WebAnswer answer, PublicationRange range) {
         return range.accepts(answer) ? answer : WebMoveSearch.WebAnswer.none(true);
+    }
+
+    /**
+     * The move as the web search and the cached-excerpt reviewer see it. When the first price inside
+     * the window is not available yet (a window starting at the open), the return runs from the last
+     * price before the window: say so, or a gap after a pre-open release reads as an in-window move
+     * and reports attributing the gap to that release are rejected.
+     */
+    static String describeMove(String symbol, java.util.Optional<MoveRepository.PriceMove> windowMove,
+                               Instant windowStart, Instant windowEnd) {
+        String moved = windowMove
+                .map(m -> m.returnPercent().signum() == 0 ? "was flat"
+                        : (m.returnPercent().signum() > 0 ? "rose " : "fell ") + m.returnPercent().abs()
+                                .setScale(1, RoundingMode.HALF_UP).toPlainString() + "%")
+                .orElse("has no measured price change available");
+        String window = " ET (window starting " + DAY.format(windowStart) + ", ending " + DAY.format(windowEnd) + ")";
+        var gapFrom = windowMove.map(MoveRepository.PriceMove::measuredStart).filter(at -> at.isBefore(windowStart));
+        if (gapFrom.isPresent()) {
+            return symbol + " " + moved + " from its last price before the window, at " + WHEN.format(gapFrom.get())
+                    + " ET on " + DAY.format(gapFrom.get()) + ", to " + WHEN.format(windowEnd) + window
+                    + ". The change includes any gap at the open, so a cause released before the window can explain it";
+        }
+        return symbol + " " + moved + " between " + WHEN.format(windowStart) + " and " + WHEN.format(windowEnd) + window;
     }
 
     private static void checkWindow(Instant windowStart, Instant windowEnd) {
@@ -163,7 +192,9 @@ class MoveController {
             @PathVariable @Pattern(regexp = "[A-Za-z.\\-]{1,10}") String ticker,
             @RequestParam OffsetDateTime start,
             @RequestParam OffsetDateTime end,
-            @RequestParam(required = false) OffsetDateTime asOf) {
+            @RequestParam(required = false) OffsetDateTime asOf,
+            @RequestParam(defaultValue = "false") boolean resolve,
+            HttpServletRequest request) {
         Instant windowStart = start.toInstant();
         Instant windowEnd = end.toInstant();
         checkWindow(windowStart, windowEnd);
@@ -172,6 +203,24 @@ class MoveController {
         if (cutoff.isAfter(now)) {
             throw new IllegalArgumentException("The as-of cutoff must be in the past or present.");
         }
-        return repo.explain(ticker.toUpperCase(Locale.ROOT), windowStart, windowEnd, cutoff);
+        boolean replay = asOf != null;
+        String symbol = ticker.toUpperCase(Locale.ROOT);
+        if (!resolve) return repo.explain(symbol, windowStart, windowEnd, cutoff);
+        var response = new AtomicReference<>(repo.explain(symbol, windowStart, windowEnd, cutoff, replay));
+        WebMoveSearch.WebAnswer webAnswer = null;
+        boolean webFailed = false;
+        if (!replay && !windowEnd.isAfter(now) && !response.get().data().foundInSources()) {
+            var search = searchWeb(symbol, start, end, request, cutoff, () -> {
+                var withEarlier = repo.explain(symbol, windowStart, windowEnd, cutoff);
+                response.set(withEarlier);
+                return !withEarlier.data().foundInSources();
+            });
+            webFailed = !search.getStatusCode().is2xxSuccessful();
+            if (!webFailed) webAnswer = search.getBody().data();
+        }
+        var resolved = response.get();
+        var result = resolved.data();
+        return ApiResponse.of(result.withPresentation(MovePresentation.resolve(result, webAnswer, webFailed, replay)),
+                resolved.dataAsOf());
     }
 }

@@ -526,11 +526,21 @@ class ApiIntegrationTests {
                         'Another Fed statement.', '{}', '2025-06-10 10:03-04', '2025-06-10 10:40-04',
                         '2025-06-10 10:40-04', 'fed-late')
                 """).update();
+        jdbc.sql("""
+                INSERT INTO article_scores (article_id, model, questions_version, sentiment, p_bullish, p_bearish,
+                    p_neutral, sentiment_score, sentiment_confidence, materiality, materiality_confidence,
+                    company_specific, events, scored_at)
+                VALUES (9002, 'typesafe:test', 'v1', 'bearish', 0.05, 0.9, 0.05, -0.85, 0.9, 3, 0.9, 0.95, '{}',
+                        '2025-06-10 10:04-04'),
+                       (9002, 'typesafe:test', 'v2', 'bullish', 0.9, 0.05, 0.05, 0.85, 0.9, 3, 0.9, 0.95, '{}',
+                        '2025-06-10 10:31-04')
+                """).update();
         mvc.perform(get("/api/v1/tickers/SPY/move-explanation")
                         .param("start", "2025-06-10T10:00:00-04:00").param("end", "2025-06-10T10:30:00-04:00")
                         .param("asOf", "2025-06-10T10:30:00-04:00"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.candidateEvidenceIds[*]").value(org.hamcrest.Matchers.contains("article:9002")))
+                .andExpect(jsonPath("$.data.timeline[?(@.id == 'article:9002')].sentiment").value("bearish"))
                 .andExpect(jsonPath("$.data.catalysts", hasSize(0)))
                 .andDo(result -> org.mockito.Mockito.verify(causes).judge(org.mockito.ArgumentMatchers.eq("SPY"),
                         org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
@@ -746,6 +756,40 @@ class ApiIntegrationTests {
                         "SPY fell 2.9% to a 11:15 AM low, then reversed to end -0.3% for the window. "
                                 + "No verified catalyst found in EventAlpha's sources. Economic calendar: "
                                 + "the 8:30 AM GDP and PCE releases.")));
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void resolvedTimelineUsesWebBeforeCalendarAndHidesLookbackOnProviderFailure() throws Exception {
+        loadNov25();
+        jdbc.sql("""
+                INSERT INTO articles (id, source, source_id, url, title, tickers, published_at, content_hash)
+                VALUES (9090, 'rss:federal_reserve', 'older-context', 'https://example.com/older',
+                        'Earlier policy context', '{}', '2026-11-25 09:00-05', 'older-context')
+                """).update();
+        org.mockito.Mockito.when(web.available()).thenReturn(true);
+        org.mockito.Mockito.when(web.search(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(new com.eventalpha.api.moves.WebMoveSearch.WebAnswer("Reports gave an in-window explanation.",
+                                List.of(new com.eventalpha.api.moves.WebMoveSearch.Source("Report", "https://example.com/a")), true),
+                        new com.eventalpha.api.moves.WebMoveSearch.WebAnswer(null, List.of(), false),
+                        new com.eventalpha.api.moves.WebMoveSearch.WebAnswer(null, List.of(), true));
+        var lookup = get("/api/v1/tickers/SPY/move-explanation").param("resolve", "true")
+                .with(request -> { request.setRemoteAddr("192.0.2.60"); return request; })
+                .param("start", "2026-11-25T12:00:00-05:00").param("end", "2026-11-25T14:00:00-05:00");
+        mvc.perform(lookup).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.presentation.source").value("web"))
+                .andExpect(jsonPath("$.data.presentation.calendar").isEmpty())
+                .andExpect(jsonPath("$.data.presentation.timeline[0].id").value("article:9001"))
+                .andExpect(jsonPath("$.data.presentation.timeline[?(@.timing == 'before')]").isEmpty());
+        mvc.perform(lookup).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.presentation.source").value("window"))
+                .andExpect(jsonPath("$.data.presentation.webFailed").value(true))
+                .andExpect(jsonPath("$.data.presentation.calendar").isEmpty());
+        mvc.perform(lookup).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.presentation.source").value("calendar"))
+                .andExpect(jsonPath("$.data.presentation.timeline[*].id")
+                        .value(org.hamcrest.Matchers.contains("article:9001", "article:9090")))
+                .andExpect(jsonPath("$.data.presentation.comparison.since").value("2026-11-25T13:30:00Z"));
     }
 
     @Test

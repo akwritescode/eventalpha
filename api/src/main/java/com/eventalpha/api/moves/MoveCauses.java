@@ -8,6 +8,8 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,6 +53,7 @@ public class MoveCauses {
     private final JevClient jev;
     private final CauseSummarizer summarizer;
     private final StringRedisTemplate redis;
+    private final ConcurrentHashMap<String, CompletableFuture<Cause>> inFlight = new ConcurrentHashMap<>();
 
     MoveCauses(JevClient jev, CauseSummarizer summarizer, StringRedisTemplate redis) {
         this.jev = jev;
@@ -86,6 +89,22 @@ public class MoveCauses {
 
     private Cause judgeOne(String ticker, String windowMove, Direction direction, Candidate c) {
         String key = "eventalpha:move-cause:v5:" + c.evidenceId() + ":" + c.contentHash() + ":" + ticker + " " + windowMove;
+        var pending = new CompletableFuture<Cause>();
+        var existing = inFlight.putIfAbsent(key, pending);
+        if (existing != null) return existing.join();
+        try {
+            var result = evaluate(key, ticker, windowMove, direction, c);
+            pending.complete(result);
+            return result;
+        } catch (RuntimeException | Error e) {
+            pending.completeExceptionally(e);
+            throw e;
+        } finally {
+            inFlight.remove(key, pending);
+        }
+    }
+
+    private Cause evaluate(String key, String ticker, String windowMove, Direction direction, Candidate c) {
         String cached = cacheGet(key);
         double p;
         String reason;
@@ -99,9 +118,12 @@ public class MoveCauses {
             if (judged.isEmpty()) return null; // not cached: try again next time
             p = judged.getAsDouble();
             if (!Double.isFinite(p) || p < 0 || p > 1) return null;
-            reason = p >= THRESHOLD ? summarizer.reason(ticker, windowMove, text).orElse("") : "";
-            if (p >= THRESHOLD && reason.isBlank()) return null;
-            cachePut(key, p + SEPARATOR + reason);
+            reason = "";
+            cachePut(key, p + SEPARATOR);
+        }
+        if (p >= THRESHOLD && reason.isBlank()) {
+            reason = summarizer.reason(ticker, windowMove, text(c)).orElse("");
+            if (!reason.isBlank()) cachePut(key, p + SEPARATOR + reason);
         }
         if (p < THRESHOLD || reason.isBlank()) return null;
         return new Cause(c.evidenceId(), c.title(), reason, p);

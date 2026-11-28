@@ -7,7 +7,7 @@ type Scenario = {
   id: string;
   lookbackEligible: boolean;
   holiday?: boolean;
-  web: 'empty' | 'article' | 'earlierArticle' | 'pending' | 'undatedArticle';
+  web: 'empty' | 'article' | 'earlierArticle' | 'pending' | 'undatedArticle' | 'unavailable' | 'failed';
   expectedSections: string[];
   expectedPrices: string[];
 };
@@ -27,8 +27,9 @@ const prices = (ticker: number, sector: number, market: number) => [
 
 function webResponse(scenario: Scenario): WebSearch {
   if (scenario.web === 'pending') return { status: 'loading' };
-  if (scenario.web === 'empty') {
-    return { status: 'done', answer: { available: true, answer: null, sources: [] } };
+  if (scenario.web === 'failed') return { status: 'failed' };
+  if (scenario.web === 'empty' || scenario.web === 'unavailable') {
+    return { status: 'done', answer: { available: scenario.web === 'empty', answer: null, sources: [] } };
   }
 
   const publishedAt = scenario.web === 'undatedArticle' ? null
@@ -59,6 +60,10 @@ it.each(scenarios)('$id', scenario => {
       id: 'release:gdp', title: 'Gross Domestic Product (GDP)', url: 'https://example.com/gdp',
       publishedAt: releaseAt, firstSeenAt: releaseAt, timing: 'before', status: 'economic_release',
       originalId: null, verifiedAt: null,
+    }, {
+      id: 'article:earlier', title: 'Uncited pre-window article', url: 'https://example.com/earlier',
+      publishedAt: releaseAt, firstSeenAt: releaseAt, timing: 'before', status: 'original_source',
+      originalId: null, verifiedAt: null,
     }],
   };
   render(<MoveResult result={result} web={webResponse(scenario)} />);
@@ -66,10 +71,12 @@ it.each(scenarios)('$id', scenario => {
   const availableSections = Object.entries({
     holiday: /markets were closed \(Thanksgiving\)/,
     web: /^From the web$/,
-    publicationTime: /^Published Nov /,
+    publicationTime: /^Published Nov [^·]+ EST$/,
     calendar: /^Economic calendar context$/,
     noCatalyst: /^No verified catalyst found\.$/,
     searching: /^Searching news coverage/,
+    searchFailed: /^Couldn’t search news coverage/,
+    earlierEvidence: /^Uncited pre-window article$/,
   }).filter(([, text]) => screen.queryByText(text)).map(([section]) => section);
 
   expect(availableSections.sort()).toEqual([...scenario.expectedSections].sort());

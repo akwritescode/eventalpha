@@ -100,7 +100,7 @@ it('moves calendar context out of the summary for every release the API names', 
       publishedAt: '2026-11-17T13:30:00Z', firstSeenAt: '2026-11-10T11:00:00Z', timing: 'before',
       status: 'economic_release', originalId: null, verifiedAt: null,
     }],
-  }} />);
+  }} web={{ status: 'done', answer: { available: true, answer: null, sources: [] } }} />);
   expect(screen.getByText('SPY was little changed (+0.1%) for the window. Leading sectors: Technology +0.4%.'))
     .toBeInTheDocument();
   expect(screen.queryByText(/Economic calendar:/)).not.toBeInTheDocument();
@@ -139,14 +139,16 @@ it('labels commentary and JEV-judged causes without showing calendar context or 
       originalId: null, verifiedAt: null },
     { id: 'article:9001', title: 'Chip stocks rally as semiconductor ETF jumps 4% at midday', url: 'https://example.com/chips',
       publishedAt: '2026-11-25T17:30:00Z', firstSeenAt: '2026-11-25T17:30:00Z', timing: 'during', status: 'market_commentary',
-      originalId: null, verifiedAt: null },
+      originalId: null, verifiedAt: null, sentiment: 'neutral' },
     { id: 'article:9002', title: 'Semiconductor shares rebound after tariff delay', url: 'https://example.com/delay',
       publishedAt: '2026-11-25T17:40:00Z', firstSeenAt: '2026-11-25T17:40:00Z', timing: 'during', status: 'explains_move',
-      originalId: null, verifiedAt: null, causeScore: 0.98 },
+      originalId: null, verifiedAt: null, causeScore: 0.98, sentiment: 'bullish' },
   ] }} />);
   expect(screen.queryByText('Economic calendar context')).not.toBeInTheDocument();
   expect(screen.getByText('Market commentary')).toBeInTheDocument();
   expect(screen.getByText('Explains the move · JEV 0.98')).toBeInTheDocument();
+  expect(within(screen.getByText('Market commentary').closest('li')!).getByText('Neutral')).toHaveAttribute('title', 'Article sentiment');
+  expect(within(screen.getByText('Explains the move · JEV 0.98').closest('li')!).getByText('Bullish')).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'View X post' })).not.toBeInTheDocument();
 });
 
@@ -213,11 +215,13 @@ it('hides earlier context after a web explanation and lists the remaining eviden
       { ...base.timeline[0], id: 'x:morning', title: 'Morning discovery', status: 'verified_discovery',
         timing: 'during', originalId: 'article:earlier', publishedAt: '2026-11-25T15:00:00Z', firstSeenAt: '2026-11-25T19:00:00Z' },
       { ...base.timeline[0], id: 'article:afternoon', title: 'Afternoon article', status: 'market_commentary',
-        timing: 'during', publishedAt: '2026-11-25T18:32:00Z', firstSeenAt: '2026-11-25T18:45:11Z' },
+        timing: 'during', publishedAt: '2026-11-25T18:32:00Z', firstSeenAt: '2026-11-25T18:45:11Z', sentiment: 'bearish' },
     ],
   };
 
-  const { rerender } = render(<MoveResult result={result} />);
+  const { rerender } = render(<MoveResult result={result} web={{
+    status: 'done', answer: { available: true, answer: null, sources: [] },
+  }} />);
   expect(screen.getByText('Pre-window article')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Original evidence' })).toBeInTheDocument();
 
@@ -229,7 +233,26 @@ it('hides earlier context after a web explanation and lists the remaining eviden
   const rows = screen.getAllByRole('listitem');
   expect(rows).toHaveLength(2);
   expect(rows[0]).toHaveTextContent('Afternoon article');
+  expect(within(rows[0]).getByText('Bearish')).toBeInTheDocument();
   expect(rows[1]).toHaveTextContent('Morning discovery');
   expect(screen.queryByText('Pre-window article')).not.toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Original evidence' })).not.toBeInTheDocument();
+});
+
+it('renders the server-selected evidence and return period without applying legacy filters', () => {
+  const earlier = { ...base.timeline[0], id: 'article:earlier', title: 'Server-selected evidence',
+    timing: 'before' as const, status: 'original_source' as const, sentiment: 'bearish' as const };
+  const selected = { ...base, presentation: {
+    source: 'web' as const, timeline: [earlier], calendar: [], noCatalyst: false, webFailed: false,
+    summary: 'Server-selected summary',
+    comparison: { since: earlier.publishedAt, priceMoves: [{ symbol: 'NVDA', returnPercent: -1 }] },
+    webAnswer: { answer: 'A company update explained the move.', available: true,
+      sources: [{ title: 'Coverage', url: 'https://example.com/coverage' }] },
+  } };
+  render(<MoveResult result={selected} />);
+  expect(screen.getByText('Server-selected evidence')).toBeInTheDocument();
+  expect(screen.getByText('Bearish')).toBeInTheDocument();
+  expect(screen.getByText('A company update explained the move.')).toBeInTheDocument();
+  expect(screen.getByLabelText('NVDA -1%')).toBeInTheDocument();
+  expect(screen.queryByText('A later post speculated about order cancellations.')).not.toBeInTheDocument();
 });

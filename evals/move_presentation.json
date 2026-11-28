@@ -14,17 +14,24 @@
     "expectedPrices": ["TSLA +0.08%", "XLY +0.06%", "SPY +0.03%"]
   },
   {
+    "id": "material-move-in-window-web-hides-lookback",
+    "lookbackEligible": true,
+    "web": "article",
+    "expectedSections": ["web", "publicationTime"],
+    "expectedPrices": ["TSLA +0.08%", "XLY +0.06%", "SPY +0.03%"]
+  },
+  {
     "id": "material-reversal-web-precedes-calendar",
     "lookbackEligible": true,
     "web": "earlierArticle",
-    "expectedSections": ["web", "publicationTime"],
+    "expectedSections": ["web", "publicationTime", "earlierEvidence"],
     "expectedPrices": ["TSLA +0.08%", "XLY +0.06%", "SPY +0.03%"]
   },
   {
     "id": "material-reversal-calendar-after-empty-web",
     "lookbackEligible": true,
     "web": "empty",
-    "expectedSections": ["calendar"],
+    "expectedSections": ["calendar", "earlierEvidence"],
     "expectedPrices": ["TSLA -1.2%", "XLY -0.5%", "SPY -0.25%"]
   },
   {
@@ -32,6 +39,20 @@
     "lookbackEligible": true,
     "web": "pending",
     "expectedSections": ["web", "searching"],
+    "expectedPrices": ["TSLA +0.1%", "XLY +0.15%", "SPY +0.05%"]
+  },
+  {
+    "id": "unavailable-search-keeps-selected-window",
+    "lookbackEligible": true,
+    "web": "unavailable",
+    "expectedSections": ["noCatalyst"],
+    "expectedPrices": ["TSLA +0.1%", "XLY +0.15%", "SPY +0.05%"]
+  },
+  {
+    "id": "failed-search-keeps-selected-window",
+    "lookbackEligible": true,
+    "web": "failed",
+    "expectedSections": ["web", "searchFailed"],
     "expectedPrices": ["TSLA +0.1%", "XLY +0.15%", "SPY +0.05%"]
   },
   {

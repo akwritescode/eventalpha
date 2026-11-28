@@ -73,6 +73,7 @@ export function fetchWebSearch(ticker: string, window: MoveWindow, inWindowOnly 
 
 export function fetchExplanation(ticker: string, window: MoveWindow, replay = false) {
   const params = new URLSearchParams(window);
+  params.set('resolve', 'true');
   if (replay) params.set('asOf', window.end);
   return getJson<Explanation>(`/api/v1/tickers/${encodeURIComponent(ticker)}/move-explanation?${params}`);
 }
