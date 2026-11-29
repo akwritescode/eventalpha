@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.9.0](https://github.com/akwritescode/eventalpha/compare/v0.8.0...v0.9.0) (2026-11-29)
+
+
+### Features
+
+* **moves:** resolve evidence timelines in the API ([7fe66a3](https://github.com/akwritescode/eventalpha/commit/7fe66a37df7539ecdc1cb4b7699d6315257dfae5))
+
+
+### Bug fixes
+
+* **web:** show move evidence newest first ([5791b87](https://github.com/akwritescode/eventalpha/commit/5791b87bfb6c0be3b4f29b63fbcd816bb3c9ce98))
+
 ## [0.8.0](https://github.com/akwritescode/eventalpha/compare/v0.7.1...v0.8.0) (2026-11-27)
 
 
