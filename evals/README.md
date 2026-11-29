@@ -99,6 +99,21 @@ under `api/build/test-results/test/` records reasons for each run, false positiv
 reason mismatches, JEV precision and recall, verdicts that flip, and scores near the threshold.
 The direction-only arm determines the test result. The default suite uses no live model calls.
 
+## Live cached-web reuse scoring
+
+Export `ANTHROPIC_API_KEY` and run from `api/`.
+
+```sh
+EVENTALPHA_RUN_LIVE_MOVE_EVAL=1 ./gradlew test --rerun-tasks --tests '*LiveWebReuseEvalTest'
+```
+
+The single-excerpt cases require at least 75% recall with zero false positives or wrong reasons.
+The mixed cases in `web_reuse_batches.json` check the exact citation and reason when a valid
+source competes with wrong-date, undated, and post-close distractors. They include a window
+that extends past the last trading candle. The mixed cases must all pass. Provider errors,
+truncations, and invalid replies are reported separately and make the run fail. Only a completed
+explicit `NONE` counts as a rejection. Set `EVENTALPHA_LIVE_EVAL_RUNS` to repeat each case.
+
 ## Live web-search probe
 
 Export `ANTHROPIC_API_KEY` and run from `api/`.

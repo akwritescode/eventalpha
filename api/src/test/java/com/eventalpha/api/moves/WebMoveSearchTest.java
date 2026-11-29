@@ -13,6 +13,20 @@ import org.junit.jupiter.api.Test;
 class WebMoveSearchTest {
 
     @Test
+    void countsOnlyACompletedExplicitNoneAsARejection() {
+        var end = java.util.Optional.of(com.anthropic.models.messages.StopReason.END_TURN);
+        var truncated = java.util.Optional.of(com.anthropic.models.messages.StopReason.MAX_TOKENS);
+        assertThat(WebMoveSearch.reviewResponse(end, "NONE", List.of()).status())
+                .isEqualTo(WebMoveSearch.ReviewStatus.REJECTED);
+        assertThat(WebMoveSearch.reviewResponse(truncated, "NONE", List.of()).status())
+                .isEqualTo(WebMoveSearch.ReviewStatus.TRUNCATED);
+        assertThat(WebMoveSearch.reviewResponse(end, "Unparseable", List.of()).status())
+                .isEqualTo(WebMoveSearch.ReviewStatus.INVALID_RESPONSE);
+        assertThat(WebMoveSearch.reviewResponse(java.util.Optional.empty(), "NONE", List.of()).status())
+                .isEqualTo(WebMoveSearch.ReviewStatus.INCOMPLETE);
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void cachesCitedExcerptsForOverlappingWindowsAndRequiresADateForLookback() {
         var redis = org.mockito.Mockito.mock(org.springframework.data.redis.core.StringRedisTemplate.class);
@@ -116,8 +130,8 @@ class WebMoveSearchTest {
     void reviewingWithoutAClientOrArticlesNeverCallsAModel() {
         var web = new WebMoveSearch("", "test", null);
         var article = new WebMoveSearch.CitedArticle(new WebMoveSearch.Source("Report", "https://example.com/r"), null, "x");
-        assertThat(web.reviewArticles("SPY rose", List.of(article))).isEmpty();
-        assertThat(web.reviewArticles("SPY rose", List.of())).isEmpty();
+        assertThat(web.reviewArticles("SPY rose", List.of(article)).status()).isEqualTo(WebMoveSearch.ReviewStatus.UNAVAILABLE);
+        assertThat(web.reviewArticles("SPY rose", List.of()).status()).isEqualTo(WebMoveSearch.ReviewStatus.UNAVAILABLE);
     }
 
     @Test

@@ -8,25 +8,19 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Optional;
 import java.util.Map;
 import java.util.regex.Pattern;
+import com.eventalpha.api.moves.WebMoveSearch.ReviewStatus;
 import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
-/**
- * Grades the reviewer that decides whether a cached web excerpt can explain a new, overlapping
- * window (WebMoveSearch.reviewArticles). Each labelled article from the article-level evals is
- * offered alone, as a cached excerpt with a verified publication time inside the window, with the
- * move described exactly as MoveController describes it to the reviewer.
- *
- * A rejection is fail-safe: the controller then runs a fresh web search, so a miss costs a search,
- * never a wrong answer. Accepting a non-cause would show users a wrong explanation. So any false
- * positive or wrong reason fails the eval, while misses fail it only when recall drops below
- * {@link #MIN_RECALL}. Opt-in like the other live evals: EVENTALPHA_RUN_LIVE_MOVE_EVAL=1.
- */
+/** Live checks for the production cached-excerpt reviewer. */
 class LiveWebReuseEvalTest {
 
     private static final List<Path> FILES = List.of(Path.of("../evals/move_explanations.json"),
@@ -45,7 +39,8 @@ class LiveWebReuseEvalTest {
         System.out.printf("Reuse reviewer %s, runs=%d%n", model, runs);
 
         var checks = new SoftAssertions();
-        var misses = new java.util.ArrayList<String>();
+        var misses = new ArrayList<String>();
+        var failures = new EnumMap<ReviewStatus, Integer>(ReviewStatus.class);
         int truePositives = 0, falsePositives = 0, falseNegatives = 0, trueNegatives = 0, wrongReason = 0;
         for (Path file : FILES) {
             List<Map<String, Object>> groups = JsonPath.parse(Files.readString(file)).read("$[?(@.articleJudgments)]");
@@ -71,8 +66,11 @@ class LiveWebReuseEvalTest {
                             new WebMoveSearch.Source("Fixture " + article.get("id"), "https://example.com/" + article.get("id")),
                             start.plusSeconds(60), (String) article.get("text"));
                     for (int run = 1; run <= runs; run++) {
-                        var answer = web.reviewArticles(move, List.of(cited));
-                        boolean accepted = answer.isPresent();
+                        String judgment = id + " run " + run;
+                        var review = web.reviewArticles(move, List.of(cited));
+                        if (!validJudgment(judgment, review, failures, checks)) continue;
+                        var answer = review.answer();
+                        boolean accepted = review.status() == ReviewStatus.ACCEPTED;
                         if (accepted && expected) truePositives++;
                         else if (accepted) falsePositives++;
                         else if (expected) falseNegatives++;
@@ -98,6 +96,86 @@ class LiveWebReuseEvalTest {
                 misses.isEmpty() ? "none" : String.join(", ", misses));
         checks.assertThat(recall).as("reuse recall over %d true-cause judgments", truePositives + falseNegatives)
                 .isGreaterThanOrEqualTo(MIN_RECALL);
+        scoreBatches(web, runs, failures, checks);
+        System.out.printf("Reuse requests without a valid judgment: %s%n", failures);
         checks.assertAll();
+    }
+
+    private static boolean validJudgment(String id, WebMoveSearch.Review review, Map<ReviewStatus, Integer> failures,
+                                         SoftAssertions checks) {
+        if (review.status() == ReviewStatus.ACCEPTED || review.status() == ReviewStatus.REJECTED) return true;
+        failures.merge(review.status(), 1, Integer::sum);
+        checks.fail("%s did not produce a valid model judgment: %s", id, review.status());
+        return false;
+    }
+
+    @Test
+    void mixedBatchesReferenceKnownArticlesAndIncludeUndatedCoverage() throws Exception {
+        var fixture = batchFixture();
+        List<Map<String, Object>> batches = fixture.read("$.batches");
+        assertThat(batches).hasSizeGreaterThanOrEqualTo(3);
+        assertThat(batches).anyMatch(batch -> batch.get("expectedArticle") == null);
+        boolean hasUndatedPositive = false;
+        for (var batch : batches) {
+            List<String> ids = JsonPath.parse(batch).read("$.articles");
+            assertThat(ids).hasSizeBetween(2, 4).doesNotHaveDuplicates();
+            for (String id : ids) assertThat(batchArticle(fixture, id).excerpt()).isNotBlank();
+            if (batch.get("expectedArticle") instanceof String accepted) {
+                assertThat(ids).contains(accepted);
+                hasUndatedPositive |= batchArticle(fixture, accepted).publishedAt() == null;
+            }
+        }
+        assertThat(hasUndatedPositive).isTrue();
+    }
+
+    private static com.jayway.jsonpath.DocumentContext batchFixture() throws Exception {
+        return JsonPath.parse(Files.readString(Path.of("../evals/web_reuse_batches.json")));
+    }
+
+    private static WebMoveSearch.CitedArticle batchArticle(com.jayway.jsonpath.DocumentContext fixture, String id) {
+        var entry = JsonPath.parse(fixture.<Map<String, Object>>read("$.articles['" + id + "']"));
+        String publishedAt = entry.read("$.publishedAt");
+        return new WebMoveSearch.CitedArticle(new WebMoveSearch.Source("Fixture " + id, "https://example.com/" + id),
+                publishedAt == null ? null : OffsetDateTime.parse(publishedAt).toInstant(), entry.read("$.text"));
+    }
+
+    private static void scoreBatches(WebMoveSearch web, int runs, Map<ReviewStatus, Integer> failures,
+                                     SoftAssertions checks) throws Exception {
+        var fixture = batchFixture();
+        String ticker = fixture.read("$.ticker");
+        Instant start = OffsetDateTime.parse(fixture.<String>read("$.start")).toInstant();
+        Instant end = OffsetDateTime.parse(fixture.<String>read("$.end")).toInstant();
+        Instant lastClose = OffsetDateTime.parse(fixture.<String>read("$.measuredEnd")).toInstant();
+        var measured = new MoveRepository.PriceMove(ticker, BigDecimal.ONE, BigDecimal.ONE,
+                new BigDecimal(fixture.<Number>read("$.percent").toString()),
+                OffsetDateTime.parse(fixture.<String>read("$.measuredStart")).toInstant(), lastClose, lastClose);
+        String move = MoveController.describeMove(ticker, Optional.of(measured), start, end) + "."
+                + new MoveController.PublicationRange(start, end, false).describe();
+
+        List<Map<String, Object>> batches = fixture.read("$.batches");
+        int passed = 0;
+        for (var batch : batches) {
+            List<String> ids = JsonPath.parse(batch).read("$.articles");
+            var articles = ids.stream().map(id -> batchArticle(fixture, id)).toList();
+            var expected = (String) batch.get("expectedArticle");
+            for (int run = 1; run <= runs; run++) {
+                String id = batch.get("id") + " run " + run;
+                var review = web.reviewArticles(move, articles);
+                if (!validJudgment(id, review, failures, checks)) continue;
+                var answer = review.answer();
+                var citation = answer.map(a -> a.sources().getFirst().url()).orElse(null);
+                System.out.printf("Batch %s expected=%s status=%s citation=%s reason=%s%n",
+                        id, expected, review.status(), citation, answer.map(WebMoveSearch.WebAnswer::answer).orElse(""));
+                boolean correct = expected == null ? answer.isEmpty()
+                        : answer.isPresent() && citation.equals(batchArticle(fixture, expected).source().url())
+                        && Pattern.compile((String) batch.get("expectedReasonPattern"), Pattern.CASE_INSENSITIVE)
+                                .matcher(answer.get().answer()).find()
+                        && !Pattern.compile((String) batch.get("forbiddenReasonPattern"), Pattern.CASE_INSENSITIVE)
+                                .matcher(answer.get().answer()).find();
+                if (correct) passed++;
+                checks.assertThat(correct).as("batch decision for %s", id).isTrue();
+            }
+        }
+        System.out.printf("Reuse mixed batches: %d/%d passed%n", passed, batches.size() * runs);
     }
 }

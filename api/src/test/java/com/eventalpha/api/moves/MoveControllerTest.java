@@ -7,8 +7,9 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.time.OffsetDateTime;
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -187,5 +188,19 @@ class MoveControllerTest {
                         + " Nov 25, 2026)");
         assertThat(MoveController.describeMove("SPY", Optional.empty(), open, end))
                 .startsWith("SPY has no measured price change available between 9:30 AM and 11:16 AM ET");
+    }
+
+    @Test
+    void thePromptKeepsTheLastTradingCloseSeparateFromTheRequestedSearchEnd() {
+        Instant start = Instant.parse("2026-11-27T14:30:00Z");
+        Instant close = Instant.parse("2026-11-27T18:00:00Z");
+        Instant end = Instant.parse("2026-11-28T17:00:00Z");
+        var move = new MoveRepository.PriceMove("NVDA", BigDecimal.valueOf(100), BigDecimal.valueOf(106),
+                BigDecimal.valueOf(6), Instant.parse("2026-11-25T21:00:00Z"), close, close);
+        assertThat(MoveController.describeMove("NVDA", Optional.of(move), start, end))
+                .contains("to 1:00 PM ET on Friday, Nov 27, 2026, the last available close")
+                .contains("ending Saturday, Nov 28, 2026")
+                .doesNotContain("to 12:00 PM");
+        assertThat(new MoveController.PublicationRange(start, end, false).describe()).contains(end.toString());
     }
 }

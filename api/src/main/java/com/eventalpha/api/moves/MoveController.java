@@ -155,13 +155,19 @@ class MoveController {
                                 .setScale(1, RoundingMode.HALF_UP).toPlainString() + "%")
                 .orElse("has no measured price change available");
         String window = " ET (window starting " + DAY.format(windowStart) + ", ending " + DAY.format(windowEnd) + ")";
+        var measuredEnd = windowMove.map(MoveRepository.PriceMove::measuredEnd).orElse(windowEnd);
+        String through = WHEN.format(measuredEnd)
+                + (measuredEnd.equals(windowEnd) ? "" : " ET on " + DAY.format(measuredEnd) + ", the last available close");
+        if (!measuredEnd.equals(windowEnd)) window = " (window starting " + DAY.format(windowStart)
+                + ", ending " + DAY.format(windowEnd) + ")";
         var gapFrom = windowMove.map(MoveRepository.PriceMove::measuredStart).filter(at -> at.isBefore(windowStart));
         if (gapFrom.isPresent()) {
             return symbol + " " + moved + " from its last price before the window, at " + WHEN.format(gapFrom.get())
-                    + " ET on " + DAY.format(gapFrom.get()) + ", to " + WHEN.format(windowEnd) + window
+                    + " ET on " + DAY.format(gapFrom.get()) + ", to " + through + window
                     + ". The change includes any gap at the open, so a cause released before the window can explain it";
         }
-        return symbol + " " + moved + " between " + WHEN.format(windowStart) + " and " + WHEN.format(windowEnd) + window;
+        return symbol + " " + moved + " between " + WHEN.format(windowStart)
+                + (measuredEnd.equals(windowEnd) ? "" : " ET") + " and " + through + window;
     }
 
     private static void checkWindow(Instant windowStart, Instant windowEnd) {

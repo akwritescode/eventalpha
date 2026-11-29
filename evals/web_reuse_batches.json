@@ -1,0 +1,55 @@
+{
+  "ticker": "XQZR",
+  "start": "2026-11-27T09:30:00-05:00",
+  "end": "2026-11-28T12:00:00-05:00",
+  "measuredStart": "2026-11-25T16:00:00-05:00",
+  "measuredEnd": "2026-11-27T13:00:00-05:00",
+  "percent": 6.1,
+  "articles": {
+    "wrong-day-upgrade": {
+      "publishedAt": "2026-11-27T11:00:00-05:00",
+      "text": "XQZR rose about 6% on Wednesday, November 25, 2026, after an analyst upgraded the shares. The report did not discuss Friday's move."
+    },
+    "undated-recap": {
+      "publishedAt": null,
+      "text": "XQZR shares rose in recent trading. The company has been looking for new retail customers."
+    },
+    "undated-relative-time": {
+      "publishedAt": null,
+      "text": "XQZR rose 6% today after the company announced a new retailer automation contract."
+    },
+    "friday-contract": {
+      "publishedAt": "2026-11-27T12:20:00-05:00",
+      "text": "XQZR rose 6% on Friday, November 27, 2026, after the robotics company announced a multiyear contract to automate a retailer's distribution centers."
+    },
+    "friday-contract-undated-publication": {
+      "publishedAt": null,
+      "text": "XQZR rose 6% on Friday, November 27, 2026, after the robotics company announced a multiyear contract to automate a retailer's distribution centers."
+    },
+    "saturday-recap": {
+      "publishedAt": "2026-11-28T09:00:00-05:00",
+      "text": "On Saturday, XQZR announced that its chief financial officer plans to retire. The stock had closed 6% higher on Friday before the announcement."
+    }
+  },
+  "batches": [
+    {
+      "id": "dated-cause-last-after-three-distractors",
+      "articles": ["wrong-day-upgrade", "undated-recap", "saturday-recap", "friday-contract"],
+      "expectedArticle": "friday-contract",
+      "expectedReasonPattern": "contract|automation deal",
+      "forbiddenReasonPattern": "upgrad|retir|financial officer"
+    },
+    {
+      "id": "undated-publication-with-explicit-move-date",
+      "articles": ["wrong-day-upgrade", "friday-contract-undated-publication", "saturday-recap"],
+      "expectedArticle": "friday-contract-undated-publication",
+      "expectedReasonPattern": "contract|automation deal",
+      "forbiddenReasonPattern": "upgrad|retir|financial officer"
+    },
+    {
+      "id": "wrong-day-and-undated-claims-without-a-valid-cause",
+      "articles": ["wrong-day-upgrade", "undated-relative-time", "undated-recap", "saturday-recap"],
+      "expectedArticle": null
+    }
+  ]
+}

@@ -163,7 +163,7 @@ public class WebMoveSearch {
         if (client == null) return Optional.empty();
         List<CitedArticle> articles = cachedArticles(ticker, start, end, requireTimestamp);
         if (articles.isEmpty()) return Optional.empty();
-        var answer = reviewArticles(move, articles);
+        var answer = reviewArticles(move, articles).answer();
         answer.ifPresent(a -> cachePut(cacheKey(windowKey, move), encode(a)));
         return answer;
     }
@@ -172,8 +172,16 @@ public class WebMoveSearch {
      * Asks Claude whether one of the cached excerpts explicitly attributes the target move; the answer
      * must quote its article verbatim. Separate from reuseArticles so the live eval can grade it.
      */
-    Optional<WebAnswer> reviewArticles(String move, List<CitedArticle> articles) {
-        if (client == null || articles.isEmpty()) return Optional.empty();
+    enum ReviewStatus { ACCEPTED, REJECTED, INVALID_RESPONSE, TRUNCATED, INCOMPLETE, PROVIDER_ERROR, UNAVAILABLE }
+
+    record Review(ReviewStatus status, Optional<WebAnswer> answer) {
+        static Review withoutAnswer(ReviewStatus status) {
+            return new Review(status, Optional.empty());
+        }
+    }
+
+    Review reviewArticles(String move, List<CitedArticle> articles) {
+        if (client == null || articles.isEmpty()) return Review.withoutAnswer(ReviewStatus.UNAVAILABLE);
         StringBuilder input = new StringBuilder("<move>").append(move).append("</move>");
         for (int i = 0; i < articles.size(); i++) {
             var article = articles.get(i);
@@ -195,13 +203,20 @@ public class WebMoveSearch {
                 .addUserMessage(input.toString()).build();
         try {
             var message = client.messages().create(params);
-            if (message.stopReason().filter(StopReason.END_TURN::equals).isEmpty()) return Optional.empty();
-            return reusedAnswer(String.join("", message.content().stream().flatMap(b -> b.text().stream())
+            return reviewResponse(message.stopReason(), String.join("", message.content().stream().flatMap(b -> b.text().stream())
                     .map(TextBlock::text).toList()), articles);
         } catch (AnthropicException e) {
             log.debug("Cached web article review failed: {}", e.getClass().getSimpleName());
-            return Optional.empty();
+            return Review.withoutAnswer(ReviewStatus.PROVIDER_ERROR);
         }
+    }
+
+    static Review reviewResponse(Optional<StopReason> stop, String text, List<CitedArticle> articles) {
+        if (stop.filter(StopReason.MAX_TOKENS::equals).isPresent()) return Review.withoutAnswer(ReviewStatus.TRUNCATED);
+        if (stop.filter(StopReason.END_TURN::equals).isEmpty()) return Review.withoutAnswer(ReviewStatus.INCOMPLETE);
+        if (text.strip().matches("(?i)NONE\\.?")) return Review.withoutAnswer(ReviewStatus.REJECTED);
+        var answer = reusedAnswer(text, articles);
+        return new Review(answer.isPresent() ? ReviewStatus.ACCEPTED : ReviewStatus.INVALID_RESPONSE, answer);
     }
 
     static Optional<WebAnswer> reusedAnswer(String response, List<CitedArticle> articles) {

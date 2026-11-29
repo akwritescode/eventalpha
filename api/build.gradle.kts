@@ -47,6 +47,7 @@ val alembicSchema = layout.projectDirectory.file("src/test/resources/db/schema.s
 tasks.named<Test>("test") {
     inputs.file(alembicSchema)
     inputs.file("../config/index_members.json")
+    inputs.files(fileTree("../evals") { include("*.json") })
 }
 
 tasks.processTestResources {
