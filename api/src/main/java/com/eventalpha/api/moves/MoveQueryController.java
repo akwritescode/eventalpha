@@ -37,6 +37,9 @@ class MoveQueryController {
 
     private static final ZoneId NEW_YORK = ZoneId.of("America/New_York");
     private static final Pattern BARE_TICKER = Pattern.compile("\\$?([A-Za-z][A-Za-z.\\-]{0,9})");
+    private static final Pattern SAME_WINDOW = Pattern.compile(
+            "(?:\\$?([a-z][a-z.\\-]{0,9})[, ]+same (?:window|range|time frame)"
+                    + "|same (?:window|range|time frame) for \\$?([a-z][a-z.\\-]{0,9}))[?!.]?", Pattern.CASE_INSENSITIVE);
     private static final Pattern TICKER = Pattern.compile("[A-Za-z.\\-]{1,10}");
     private static final int MAX_QUESTION = 300;
     private static final int MAX_OPTIONS = 5;
@@ -57,7 +60,8 @@ class MoveQueryController {
     }
 
     /** contextTicker/contextStart/contextEnd: what the chat currently shows, for follow-ups. */
-    record MoveQueryRequest(String question, String contextTicker, Instant contextStart, Instant contextEnd) {}
+    record MoveQueryRequest(String question, String contextTicker, Instant contextStart, Instant contextEnd,
+                            Boolean contextReplay) {}
 
     record TickerOption(String ticker, String name) {}
 
@@ -80,6 +84,19 @@ class MoveQueryController {
             throw new IllegalArgumentException("contextTicker must be a ticker symbol.");
         }
         Instant now = Instant.now();
+        boolean contextReplay = Boolean.TRUE.equals(request.contextReplay());
+
+        var reuse = SAME_WINDOW.matcher(question);
+        if (reuse.matches()) {
+            var exact = exactTicker(reuse.group(1) != null ? reuse.group(1) : reuse.group(2));
+            if (exact != null) {
+                var start = request.contextStart();
+                var end = request.contextEnd();
+                String problem = start == null || end == null ? "Choose a window first." : rangeProblem(start, end, now);
+                return ApiResponse.of(new MoveQuery(exact.ticker(), exact.name(), List.of(),
+                        problem == null ? start : null, problem == null ? end : null, contextReplay, problem), now);
+            }
+        }
 
         var bare = BARE_TICKER.matcher(question);
         if (bare.matches()) {
@@ -179,7 +196,8 @@ class MoveQueryController {
         }
         String reply = note != null ? note + " Pick a time frame for " + ticker + "."
                 : start == null ? "Which time frame for " + ticker + "?" : null;
-        return ApiResponse.of(new MoveQuery(ticker, tickerName, List.of(), start, end, parsed.replay(), reply), now);
+        boolean replay = parsed.replay() || (kind == WindowKind.PREVIOUS && contextReplay);
+        return ApiResponse.of(new MoveQuery(ticker, tickerName, List.of(), start, end, replay, reply), now);
     }
 
     private TickerRepository.TickerMatch exactTicker(String symbol) {

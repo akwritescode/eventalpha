@@ -43,6 +43,8 @@ export function MoveChat() {
   const bottom = useRef<HTMLDivElement>(null);
   const latest = useRef({ conversationId, turns, context, replay });
   latest.current = { conversationId, turns, context, replay };
+  const previousResult = [...turns].reverse().find(t => t.role === 'assistant' && t.result);
+  const previousWindow = previousResult?.role === 'assistant' ? previousResult.result : context.window;
 
   // Save once an exchange has settled (reply, ticker and window all updated). Opening an old
   // conversation doesn't save, so browsing history doesn't reorder it.
@@ -138,7 +140,7 @@ export function MoveChat() {
     setQuestion('');
     setCustom(undefined);
     void exchange(text, async () => {
-      const { data } = await askMoveQuery(text, context);
+      const { data } = await askMoveQuery(text, { ...context, window: context.window ?? previousWindow, replay });
       if (data.tickerOptions.length) return { text: data.message || 'Which one did you mean?', options: data.tickerOptions };
       if (!data.ticker) return { text: data.message || 'Which stock? Type a ticker like NVDA.' };
       const sameTicker = data.ticker === context.ticker;
@@ -170,22 +172,39 @@ export function MoveChat() {
     });
   }
 
+  function reuseWindow() {
+    if (!context.ticker || !previousWindow) return;
+    const { start, end } = previousWindow;
+    const { ticker, name } = context;
+    setCustom(undefined);
+    void exchange(`${ticker} · ${windowLabel(start, end)}`, () => explain(ticker, { start, end }, replay, name));
+  }
+
   function submitCustom(event: FormEvent) {
     event.preventDefault();
     const ticker = context.ticker;
     if (!ticker || !custom) return;
-    const start = Date.parse(custom.start);
-    const end = Date.parse(custom.end);
-    const window = { start: new Date(start).toISOString(), end: new Date(end).toISOString() };
+    const previousStart = previousWindow ? Date.parse(previousWindow.start) : NaN;
+    const previousEnd = previousWindow ? Date.parse(previousWindow.end) : NaN;
+    const start = previousWindow && custom.start === pickerValue(previousStart) ? previousStart : Date.parse(custom.start);
+    const end = previousWindow && custom.end === pickerValue(previousEnd) ? previousEnd : Date.parse(custom.end);
     const problem = windowError(start, end);
-    void exchange(`${ticker} · ${problem ? 'Custom window' : windowLabel(window.start, window.end)}`, async () => {
-      if (problem) return { text: problem };
+    if (problem) {
+      void exchange(`${ticker} · Custom window`, async () => ({ text: problem }));
+      return;
+    }
+    const window = { start: new Date(start).toISOString(), end: new Date(end).toISOString() };
+    void exchange(`${ticker} · ${windowLabel(window.start, window.end)}`, async () => {
       setCustom(undefined);
       return explain(ticker, window, replay, context.name);
     });
   }
 
   function openCustom() {
+    if (previousWindow) {
+      setCustom({ start: pickerValue(Date.parse(previousWindow.start)), end: pickerValue(Date.parse(previousWindow.end)) });
+      return;
+    }
     const end = Math.floor(Date.now() / MINUTE_MS) * MINUTE_MS;
     setCustom({ start: pickerValue(end - 60 * MINUTE_MS), end: pickerValue(end) });
   }
@@ -193,7 +212,7 @@ export function MoveChat() {
   const visible = turns.slice(-shown);
   const hiddenQuestions = Math.ceil((turns.length - visible.length) / 2);
   // Only the newest result is open; older ones shrink to a one-line summary until expanded.
-  const latestResult = [...turns].reverse().find(t => t.role === 'assistant' && t.result)?.id;
+  const latestResult = previousResult?.id;
   const toggle = (id: number) => setExpanded(prev => {
     const next = new Set(prev);
     if (!next.delete(id)) next.add(id);
@@ -282,6 +301,10 @@ export function MoveChat() {
               label={<Typography variant="body2" color="text.secondary">Only what was known at the time</Typography>} />
           </Stack>
           <Stack direction="row" gap={1} flexWrap="wrap" role="group" aria-label="Time frame">
+            {!context.window && previousWindow && (
+              <Chip label={`Same window · ${windowLabel(previousWindow.start, previousWindow.end)}`}
+                onClick={reuseWindow} disabled={busy} />
+            )}
             {TIME_FRAMES.map(frame => <Chip key={frame.label} label={frame.label} onClick={() => pickFrame(frame)} disabled={busy} />)}
             {custom ? (
               <DateRangeField value={custom} onChange={setCustom} onSubmit={submitCustom} onClose={() => setCustom(undefined)}

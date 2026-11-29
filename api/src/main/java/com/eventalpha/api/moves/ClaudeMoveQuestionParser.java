@@ -43,7 +43,8 @@ class ClaudeMoveQuestionParser implements MoveQuestionParser {
               SINCE_YESTERDAY_OPEN for "since yesterday's open";
               RANGE for specific times or days, e.g. "yesterday 2-3pm", "Tuesday at the open" (set rangeStart and \
             rangeEnd; "at the open" means 09:30-10:00, "at the close" 15:30-16:00, a whole day its regular session);
-              PREVIOUS for follow-ups about the window already shown, e.g. "what was known by then?", "replay that";
+              PREVIOUS for follow-ups about the window already shown, even when changing ticker,
+              e.g. "what was known by then?", "replay that", "how about Tesla over the same window?";
               NONE when no time is mentioned.
             - replay: true when the user asks what was known or available at the time, without hindsight.
 

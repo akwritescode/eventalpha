@@ -17,7 +17,7 @@ export type MoveQuery = {
   message: string | null;
 };
 
-export type QueryContext = { ticker?: string; window?: MoveWindow };
+export type QueryContext = { ticker?: string; window?: MoveWindow; replay?: boolean };
 
 export const askMoveQuery = (question: string, context: QueryContext) =>
   postJson<MoveQuery>('/api/v1/move-query', {
@@ -25,6 +25,7 @@ export const askMoveQuery = (question: string, context: QueryContext) =>
     contextTicker: context.ticker,
     contextStart: context.window?.start,
     contextEnd: context.window?.end,
+    ...(context.replay ? { contextReplay: true } : {}),
   });
 
 export function recentWindow(minutes: number, now = Date.now()): MoveWindow {

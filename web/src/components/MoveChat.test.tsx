@@ -285,3 +285,65 @@ it('checks the selected window for web coverage before displaying an earlier off
     .toBe(true);
   expect(screen.queryByText('What we found')).not.toBeInTheDocument();
 });
+
+describe('reusing a previous conversation window across tickers', () => {
+  const start = '2026-11-24T14:30:00Z';
+  const end = '2026-11-24T15:30:37Z';
+
+  async function startWithNvda() {
+    api.postJson.mockReturnValueOnce(query({ ticker: 'NVDA', start, end }));
+    render(<MoveChat />);
+    await ask('Why did NVDA move?');
+  }
+
+  function expectSameRangeForTsla() {
+    const [path] = api.getJson.mock.calls[1];
+    expect(path).toContain('/tickers/TSLA/move-explanation?');
+    const params = new URLSearchParams(path.split('?')[1]);
+    expect(Date.parse(params.get('start')!)).toBe(Date.parse(start));
+    expect(Date.parse(params.get('end')!)).toBe(Date.parse(end));
+  }
+
+  it('offers the exact previous range first when a new ticker asks for a time frame', async () => {
+    await startWithNvda();
+    api.postJson.mockReturnValueOnce(query({ ticker: 'TSLA' }));
+    await ask('TSLA');
+    expect(thread().getByText('Which time frame for TSLA?')).toBeInTheDocument();
+    const group = within(screen.getByRole('group', { name: 'Time frame' }));
+    const sameWindow = group.getByRole('button', { name: /^Same window/ });
+    expect(group.getAllByRole('button')[0]).toBe(sameWindow);
+    expect(api.getJson).toHaveBeenCalledTimes(1);
+    fireEvent.click(sameWindow);
+    await flush();
+    expectSameRangeForTsla();
+  });
+
+  it('prefills Custom and preserves the exact endpoints if submitted as displayed', async () => {
+    await startWithNvda();
+    api.postJson.mockReturnValueOnce(query({ ticker: 'TSLA' }));
+    await ask('TSLA');
+    fireEvent.click(within(screen.getByRole('group', { name: 'Time frame' })).getByText('Custom…'));
+    const localMinute = (iso: string) => {
+      const date = new Date(iso);
+      return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    };
+    const range = within(screen.getByRole('group', { name: 'Custom range' }));
+    expect(range.getByLabelText('From')).toHaveValue(localMinute(start));
+    expect(range.getByLabelText('To')).toHaveValue(localMinute(end));
+    fireEvent.click(range.getByRole('button', { name: 'Explain' }));
+    await flush();
+    expectSameRangeForTsla();
+  });
+
+  it('passes the prior range to an explicit same-window follow-up even after selecting a new ticker', async () => {
+    await startWithNvda();
+    api.postJson.mockReturnValueOnce(query({ ticker: 'TSLA' }));
+    await ask('TSLA');
+    api.postJson.mockReturnValueOnce(query({ ticker: 'TSLA', start, end }));
+    await ask('TSLA, same window');
+    expect(api.postJson).toHaveBeenLastCalledWith('/api/v1/move-query', expect.objectContaining({
+      question: 'TSLA, same window', contextTicker: 'TSLA', contextStart: start, contextEnd: end,
+    }));
+    expectSameRangeForTsla();
+  });
+});

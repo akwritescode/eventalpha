@@ -99,6 +99,26 @@ class ApiIntegrationTests {
     }
 
     @Test
+    void sameWindowCommandsUseTheExactPreviousRangeWithoutTheModel() throws Exception {
+        for (String question : List.of("AAON, same window", "same window for $AAON?")) {
+            ask("""
+                    {"question":"%s","contextTicker":"NVDA","contextStart":"2025-04-15T14:22:00Z",
+                     "contextEnd":"2025-04-15T16:58:37Z","contextReplay":true}
+                    """.formatted(question))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.ticker").value("AAON"))
+                    .andExpect(jsonPath("$.data.start").value("2025-04-15T14:22:00Z"))
+                    .andExpect(jsonPath("$.data.end").value("2025-04-15T16:58:37Z"))
+                    .andExpect(jsonPath("$.data.replay").value(true));
+        }
+        ask("{\"question\":\"AAON, same window\"}")
+                .andExpect(jsonPath("$.data.ticker").value("AAON"))
+                .andExpect(jsonPath("$.data.start").doesNotExist())
+                .andExpect(jsonPath("$.data.message").value("Choose a window first."));
+        verify(parser, never()).parse(anyString(), any());
+    }
+
+    @Test
     void browsersMayPostQuestionsButNothingElse() throws Exception {
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options("/api/v1/move-query")
                         .header("Origin", "http://localhost:3000")
