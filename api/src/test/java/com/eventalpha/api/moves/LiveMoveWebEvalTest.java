@@ -8,7 +8,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
+import com.eventalpha.api.moves.MoveNarrative.Candle;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -21,7 +23,45 @@ import org.springframework.mock.web.MockHttpServletRequest;
 
 class LiveMoveWebEvalTest {
 
+    private static final String BE_LIVE_CONTEXT = "The Nov 30, 2026 BE search previously found a cited report about "
+            + "SpaceX's planned use of Bloom Energy fuel cells. This opt-in probe uses a live search index. A later miss "
+            + "can reflect changes in indexing, ranking, article access, or model output. Check the deterministic "
+            + "MoveDiscoveryQueryTest to verify query generation independently.";
+
     private record Window(String ticker, String start, String end, String returnPercent, String lookbackFloor) {}
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "EVENTALPHA_RUN_LIVE_WEB_EVAL", matches = "1")
+    void discoversTheBloomEnergyReportWithoutGivingTheModelTheCounterparty() {
+        String apiKey = System.getenv().getOrDefault("ANTHROPIC_API_KEY", "");
+        assertThat(apiKey).as("Anthropic API key").isNotBlank();
+        String model = System.getenv().getOrDefault("EVENTALPHA_ASK_MODEL", "claude-haiku-5-5");
+        var web = new WebMoveSearch(apiKey, model, mock(StringRedisTemplate.class));
+        var repo = mock(MoveRepository.class);
+        var start = OffsetDateTime.parse("2026-11-30T15:41:00-05:00");
+        var end = OffsetDateTime.parse("2026-11-30T16:11:00-05:00");
+        var close = Instant.parse("2026-11-30T21:00:00Z");
+        var price = new MoveRepository.PriceMove("BE", new BigDecimal("173.65"), new BigDecimal("193.55"),
+                new BigDecimal("11.4598"), start.toInstant(), close, close.plusSeconds(58));
+        var path = MoveRepository.searchPath(price, start.toInstant(), List.of(
+                new Candle(Instant.parse("2026-11-30T20:54:00Z"), new BigDecimal("189.825")),
+                new Candle(Instant.parse("2026-11-30T20:59:00Z"), price.endPrice())));
+        when(repo.tickerName("BE")).thenReturn("Bloom Energy");
+        when(repo.windowMove(anyString(), any(), any(), any())).thenReturn(Optional.of(price));
+        when(repo.searchPath(anyString(), any(), any(), any(), any())).thenReturn(Optional.of(path));
+
+        // Isolate in-window discovery. The expected counterparty is used only in the assertion.
+        var response = new MoveController(repo, web, 1)
+                .webSearch("BE", start, end, true, new MockHttpServletRequest());
+        assertThat(response.getStatusCode()).as("BE live search API status. %s", BE_LIVE_CONTEXT)
+                .isEqualTo(HttpStatus.OK);
+        var answer = response.getBody().data();
+        System.out.printf("BE discovery (%s): published=%s, cause=%s, sources=%s%n",
+                model, answer.publishedAt(), answer.answer(), answer.sources());
+        assertThat(answer.sources()).as("cited coverage of the late-session BE rally. %s", BE_LIVE_CONTEXT).isNotEmpty();
+        assertThat(answer.answer()).as("expected catalyst in the live answer. %s", BE_LIVE_CONTEXT)
+                .containsIgnoringCase("SpaceX").containsPattern("(?i)fuel[- ]cell");
+    }
 
     @Test
     @EnabledIfEnvironmentVariable(named = "EVENTALPHA_RUN_LIVE_WEB_EVAL", matches = "1")
@@ -53,7 +93,8 @@ class LiveMoveWebEvalTest {
                 var move = new MoveRepository.PriceMove(window.ticker(), null, null,
                         new BigDecimal(window.returnPercent()), start.toInstant(), end.toInstant(), end.toInstant());
                 when(repo.windowMove(anyString(), any(), any(), any())).thenReturn(Optional.of(move));
-                when(repo.canLookBack(anyString(), any(), any(), any(), any())).thenReturn(true);
+                when(repo.searchPath(anyString(), any(), any(), any(), any()))
+                        .thenReturn(Optional.of(new MoveRepository.SearchPath(true, null, null)));
                 when(repo.lookbackFloor(start.toInstant())).thenReturn(OffsetDateTime.parse(window.lookbackFloor()).toInstant());
             }
             var controller = new MoveController(repo, web, 1);

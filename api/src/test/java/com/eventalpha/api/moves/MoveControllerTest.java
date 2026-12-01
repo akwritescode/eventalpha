@@ -86,9 +86,9 @@ class MoveControllerTest {
                 List.of(new WebMoveSearch.Source("Report", "https://example.com/report")), true, published, null);
         var comparison = new MoveRepository.ReturnComparison(published, List.of());
         when(web.available()).thenReturn(true);
-        when(repo.canLookBack(org.mockito.ArgumentMatchers.eq("TSLA"), org.mockito.ArgumentMatchers.eq(START.toInstant()),
+        when(repo.searchPath(org.mockito.ArgumentMatchers.eq("TSLA"), org.mockito.ArgumentMatchers.eq(START.toInstant()),
                 org.mockito.ArgumentMatchers.eq(END.toInstant()), org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.eq(Optional.empty()))).thenReturn(true);
+                org.mockito.ArgumentMatchers.eq(Optional.empty()))).thenReturn(Optional.of(new MoveRepository.SearchPath(true, null, null)));
         when(repo.lookbackFloor(START.toInstant())).thenReturn(floor);
         when(repo.returnsSince(org.mockito.ArgumentMatchers.eq("TSLA"), org.mockito.ArgumentMatchers.eq(published),
                 org.mockito.ArgumentMatchers.eq(END.toInstant()), org.mockito.ArgumentMatchers.any())).thenReturn(comparison);
@@ -106,9 +106,9 @@ class MoveControllerTest {
     @Test
     void inWindowOnlyRejectsAnEarlierArticleAndDoesNotExpand() {
         when(web.available()).thenReturn(true);
-        when(repo.canLookBack(org.mockito.ArgumentMatchers.eq("TSLA"), org.mockito.ArgumentMatchers.eq(START.toInstant()),
+        when(repo.searchPath(org.mockito.ArgumentMatchers.eq("TSLA"), org.mockito.ArgumentMatchers.eq(START.toInstant()),
                 org.mockito.ArgumentMatchers.eq(END.toInstant()), org.mockito.ArgumentMatchers.any(),
-                org.mockito.ArgumentMatchers.eq(Optional.empty()))).thenReturn(true);
+                org.mockito.ArgumentMatchers.eq(Optional.empty()))).thenReturn(Optional.of(new MoveRepository.SearchPath(true, null, null)));
         when(web.search(anyString(), anyString())).thenReturn(new WebMoveSearch.WebAnswer("Earlier coverage.",
                 List.of(new WebMoveSearch.Source("Report", "https://example.com/report")), true,
                 START.minusSeconds(1).toInstant(), null));

@@ -61,7 +61,11 @@ The server checks the selected window first and only then tries eligible earlier
 cited excerpts can be reviewed for overlapping windows before another web search. The service
 checks their attribution against the new window. Cited
 coverage appears under **From the web**, with a publication time when the citation supports it.
-Economic calendar context appears only after the ticker-specific evidence checks yield no cause.
+Fresh search starts with the company name, ticker, and move date. A price-path hint narrows the
+query when the candles show a clear direction or timing.
+Economic calendar context appears only after the ticker-specific evidence checks yield no cause,
+using releases inside the window plus those from the 24 trading hours before its start (weekends
+and exchange holidays don't count, so a Monday window still sees Friday).
 Uncited answers are dropped, replays never search, and results are cached for a day and limited to
 `EVENTALPHA_WEB_SEARCH_RATE_LIMIT_PER_MINUTE` (default 5 uncached requests) per IP. An eligible
 request can make an in-window search and one lookback search. See ADR 0004's amendment.
