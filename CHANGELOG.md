@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.10.0](https://github.com/akwritescode/eventalpha/compare/v0.9.0...v0.10.0) (2026-12-01)
+
+
+### Features
+
+* **moves:** reuse the previous window for another ticker ([45d0db9](https://github.com/akwritescode/eventalpha/commit/45d0db9742b31b3b15ab4b2961635f2735192a2b))
+
+
+### Bug fixes
+
+* **moves:** preserve cited causes when trimming web answers ([6c01add](https://github.com/akwritescode/eventalpha/commit/6c01add9a40dc08e4427058b58d3284dea9433ed))
+* **moves:** refine web discovery and economic lookback ([094d41b](https://github.com/akwritescode/eventalpha/commit/094d41b86d15257b5e0c2e01f9507670d6c26f88))
+
 ## [0.9.0](https://github.com/akwritescode/eventalpha/compare/v0.8.0...v0.9.0) (2026-11-29)
 
 
