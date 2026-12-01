@@ -34,8 +34,13 @@ The report scores the three-article shortlist, catalyst decisions, citation targ
 exchange-calendar closures, lookback eligibility, and evidence observed after the cutoff. It checks
 that return comparisons use the cited event as their anchor, start on or before that anchor, and
 end within the selected window. A fresh capture requires the resolved API presentation. The grader
-checks its newest-first order, lookback eligibility, calendar anchor, and in-window behavior after
-a search failure. The TSLA case also checks the XLY and SPY benchmark selection.
+checks its newest-first order, lookback eligibility, economic cutoff, calendar anchor, and
+in-window behavior after a search failure. The economic cutoff keeps in-window releases and,
+when lookback is eligible, allows up to 24 hours counted across open trading dates before the
+window starts. If the lookback crosses an exchange holiday, record the warehouse's session
+status in the case's `marketSessions` map, keyed by New York date with a boolean open flag.
+Unlisted dates use the API's weekday default for missing session records. The TSLA case also
+checks the XLY and SPY benchmark selection.
 Candidate recall is computed for labeled IDs or URLs.
 A missing required release is a coverage failure. Compare saved runs using the
 same corpus, warehouse snapshot, and cutoff. The model-generated prose and the live web search
@@ -127,3 +132,10 @@ fixture warehouse inputs. It reports uncached provider calls, cited answers, pub
 supported by citations, and answers that survive publication-range checks. The results are
 diagnostic because search results vary. Undated in-window answers keep the selected-window
 returns and summary.
+
+The same opt-in suite includes a BE discovery regression for November 30, 2026. It sends the
+observed price path through the production in-window search without supplying the counterparty.
+The first live run found cited coverage of SpaceX's planned use of Bloom Energy fuel cells. A
+later miss can reflect changes in search indexing, ranking, article access, or model output.
+Treat this as a live retrieval diagnostic. Run `MoveDiscoveryQueryTest` to verify the submitted
+query independently. Regular CI skips the live probe.

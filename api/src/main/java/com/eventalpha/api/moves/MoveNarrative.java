@@ -43,7 +43,7 @@ final class MoveNarrative {
                  PriceClose beforeRelease, SectorMovers sectors, boolean index) {}
 
     /** The window's path from its start price: total move, low/high and when, and whether it reversed. */
-    private record Shape(BigDecimal total, Instant lowAt, Instant highAt, boolean dip, boolean spike,
+    record Shape(BigDecimal total, Instant lowAt, Instant highAt, boolean dip, boolean spike,
                          BigDecimal dipPct, BigDecimal spikePct) {}
 
     static String summarize(Input in) {
@@ -113,7 +113,7 @@ final class MoveNarrative {
         return ticker + " " + moveWords(s.total()) + " for the window.";
     }
 
-    private static Shape shape(BigDecimal start, List<Candle> path) {
+    static Shape shape(BigDecimal start, List<Candle> path) {
         var low = path.stream().min(Comparator.comparing(Candle::close).thenComparing(Candle::startedAt)).orElseThrow();
         var high = path.stream().max(Comparator.comparing(Candle::close).thenComparing(Candle::startedAt,
                 Comparator.reverseOrder())).orElseThrow();

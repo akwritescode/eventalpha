@@ -155,6 +155,39 @@ class WebMoveSearchTest {
     }
 
     @Test
+    void dropsSentencesAboutTheModelOrItsTimestampChecks() {
+        String text = "Reports said Bloom Energy rose after a Bloomberg report that SpaceX plans to use its fuel-cell "
+                + "systems. The source doesn't state a timezone for its 04:04 PM timestamp, so I can't give a verified "
+                + "ISO time. Reports cover the full-session gain, not the 3:41 PM to 4:00 PM ET move. "
+                + "The sources don't quantify it, so this is an inference from the late-session timing.";
+        assertThat(WebMoveSearch.parse(List.of(cited(text, "https://example.com/be", "Bloom"))).answer())
+                .isEqualTo("Reports said Bloom Energy rose after a Bloomberg report that SpaceX plans to use its "
+                        + "fuel-cell systems. Reports cover the full-session gain, not the 3:41 PM to 4:00 PM ET move.");
+        assertThat(WebMoveSearch.readerFacing("Reports said U.S. Steel rose on the deal. My search found nothing else."))
+                .isEqualTo("Reports said U.S. Steel rose on the deal.");
+        assertThat(WebMoveSearch.readerFacing("Reports said the Yahoo Finance article's timestamp falls outside the "
+                + "publication window.")).isEmpty();
+        assertThat(WebMoveSearch.parse(List.of(cited("I can't verify the timestamp.", "https://example.com/x", "X")))
+                .answer()).isNull();
+    }
+
+    @Test
+    void keepsClinicalAndCertificationCausesWhileTrimmingProcessClauses() {
+        String text = "Reports said shares rose after favorable Phase I trial results, though I couldn’t verify "
+                + "the timestamp. Reports also cited ISO certification, but the article doesn't specify a time zone. "
+                + "No other sources turned up in the search.";
+        assertThat(WebMoveSearch.parse(List.of(cited(text, "https://example.com/report", "Report"))).answer())
+                .isEqualTo("Reports said shares rose after favorable Phase I trial results. "
+                        + "Reports also cited ISO certification.");
+    }
+
+    @Test
+    void dropsCausalClaimsTheAnswerAdmitsAreInferredFromTiming() {
+        String text = "The deal drove the rally, but that connection is inferred from the timing.";
+        assertThat(WebMoveSearch.parse(List.of(cited(text, "https://example.com/report", "Report"))).answer()).isNull();
+    }
+
+    @Test
     void nonethelessIsNotTheNoneSentinel() {
         String text = "Nonetheless, reports said the tariff delay drove the rebound.";
         assertThat(WebMoveSearch.parse(List.of(cited(text, "https://example.com/a", "Report"))).answer())

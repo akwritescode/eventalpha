@@ -160,3 +160,66 @@ def test_resolved_presentation_rejects_older_context_for_an_in_window_web_explan
     assert not grade(case, result)["failed_search_stays_in_window"]
     result["presentation"]["timeline"] = [now]
     assert grade(case, result)["failed_search_stays_in_window"]
+
+
+def test_economic_context_excludes_releases_more_than_24_hours_before_the_start():
+    case = {**WINDOW, "expected": "abstain"}
+    release = {
+        **source("release:1", "economic_release"),
+        "publishedAt": "2026-11-24T11:00:00-05:00",
+    }
+    result = {**WINDOW, "timeline": [release], "candidateEvidenceIds": [], "catalysts": []}
+    assert grade(case, result)["economic_context_within_24_hours"]
+    release["publishedAt"] = "2026-11-24T10:59:59-05:00"
+    assert not grade(case, result)["economic_context_within_24_hours"]
+
+
+def test_economic_context_counts_trading_hours_across_weekends_and_holidays():
+    window = {
+        "ticker": "SPY",
+        "start": "2026-11-30T10:00:00-05:00",
+        "end": "2026-11-30T12:00:00-05:00",
+        "asOf": "2026-11-30T12:00:00-05:00",
+    }
+    case = {**window, "expected": "abstain"}
+    release = {
+        **source("release:friday", "economic_release"),
+        "publishedAt": "2026-11-27T10:00:00-05:00",
+    }
+    result = {**window, "timeline": [release], "candidateEvidenceIds": [], "catalysts": []}
+    assert grade(case, result)["economic_context_within_24_hours"]
+    release["publishedAt"] = "2026-11-27T09:59:59-05:00"
+    assert not grade(case, result)["economic_context_within_24_hours"]
+    release["publishedAt"] = "2026-11-27T14:00:00-05:00"
+    assert grade(case, result)["economic_context_within_24_hours"]
+    result["lookbackEligible"] = False
+    assert not grade(case, result)["economic_context_within_24_hours"]
+    result["lookbackEligible"] = True
+    result["start"] = case["start"] = "2026-11-27T10:00:00-05:00"
+    case["marketSessions"] = {"2026-11-26": False}
+    release["publishedAt"] = "2026-11-25T10:00:00-05:00"
+    assert grade(case, result)["economic_context_within_24_hours"]
+    release["publishedAt"] = "2026-11-25T09:59:59-05:00"
+    assert not grade(case, result)["economic_context_within_24_hours"]
+
+
+def test_economic_context_keeps_an_old_release_inside_a_multi_day_window():
+    window = {
+        "ticker": "SPY",
+        "start": "2026-11-23T12:00:00-05:00",
+        "end": "2026-11-25T14:00:00-05:00",
+        "asOf": "2026-11-25T14:00:00-05:00",
+    }
+    case = {**window, "expected": "abstain"}
+    in_window = {
+        **source("release:in-window", "economic_release"),
+        "publishedAt": "2026-11-24T08:30:00-05:00",
+    }
+    result = {**window, "timeline": [in_window], "candidateEvidenceIds": [], "catalysts": []}
+    assert grade(case, result)["economic_context_within_24_hours"]
+    before_window = {
+        **source("release:before-window", "economic_release"),
+        "publishedAt": "2026-11-20T08:30:00-05:00",
+    }
+    result = {**window, "timeline": [before_window], "candidateEvidenceIds": [], "catalysts": []}
+    assert not grade(case, result)["economic_context_within_24_hours"]
