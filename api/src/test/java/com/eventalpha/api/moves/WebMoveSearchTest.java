@@ -182,6 +182,28 @@ class WebMoveSearchTest {
     }
 
     @Test
+    void keepsReportedCausesBeforeSearchAndTimestampClauses() {
+        assertThat(WebMoveSearch.readerFacing(
+                "Reports said BE rose on the SpaceX deal, so I couldn't confirm the exact time."))
+                .isEqualTo("Reports said BE rose on the SpaceX deal.");
+        assertThat(WebMoveSearch.readerFacing("Bloomberg attributed the jump to Huang's return, and other outlets "
+                + "agreed, but that Yahoo article's timestamp falls outside the publication window."))
+                .isEqualTo("Bloomberg attributed the jump to Huang's return, and other outlets agreed.");
+        assertThat(WebMoveSearch.readerFacing(
+                "I found reports that shares rose on the deal; I found no other coverage."))
+                .isEqualTo("Reports said shares rose on the deal.");
+        assertThat(WebMoveSearch.readerFacing("No other coverage was available. I searched several outlets."))
+                .isEmpty();
+    }
+
+    @Test
+    void keepsAnalystsReasoningReportedByTheSource() {
+        String text = "Reports said analysts inferred from the timing of the Fed remarks that cuts were coming.";
+        assertThat(WebMoveSearch.parse(List.of(cited(text, "https://example.com/report", "Report"))).answer())
+                .isEqualTo(text);
+    }
+
+    @Test
     void dropsCausalClaimsTheAnswerAdmitsAreInferredFromTiming() {
         String text = "The deal drove the rally, but that connection is inferred from the timing.";
         assertThat(WebMoveSearch.parse(List.of(cited(text, "https://example.com/report", "Report"))).answer()).isNull();

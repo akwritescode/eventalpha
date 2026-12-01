@@ -47,9 +47,10 @@ public class WebMoveSearch {
             the company name, ticker and move date with a broader news or price-move query. Only use articles published in the specified publication range \
             that explicitly explain the target move. Prefer a single article. Answer in at most two sentences that name the cause the \
             sources report, attributed to them ("reports said ..."). Write for an investor reading the app: never refer \
-            to yourself, the search, publication ranges, timestamps, time zones or your reasoning. If the sources \
-            only quantify a broader move than the window, say so in one plain clause (for example "reports cover the \
-            full-session gain"). If no source names a cause for this move, \
+            to yourself, the search, publication ranges, timestamps, time zones or your reasoning. Mention a broader \
+            reported move (for example "reports cover the full-session gain") only if the selected window is narrower \
+            than that reported move. Omit that caveat when the reported move matches the selected window. \
+            If no source names a cause for this move, \
             answer with the single word NONE. A recap of prices or related sectors is not a cause. Each causal \
             claim needs a citation that explicitly attributes the specified move to that event. Never guess, and give no \
             investment advice. For a cited answer, put PUBLISHED: followed by the primary article's exact publication \
@@ -60,24 +61,31 @@ public class WebMoveSearch {
     private static final int MAX_SOURCES = 4;
     private static final String PUBLICATION_DETAIL =
             "(?:time ?stamp|time ?zone|publication (?:time|date|window|range)|ISO (?:8601|time))";
+    private static final Pattern REPORTING_PREFIX = Pattern.compile(
+            "^I (?:found|located) (?:news )?reports? (?:that (?:say|says|said) |that |(?:say|says|said) )",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern MODEL_PROCESS = Pattern.compile(
             "\\b(?:I (?:(?:ca|could|did)n['’]t|cannot|(?:could|did) not|was unable to) "
                     + "(?:verify|confirm|find|determine|give|establish)"
-                    + "|my (?:web )?search|(?:turned up|found) in (?:the|my) (?:web )?search)\\b"
+                    + "|I (?:found|searched|located|could only)"
+                    + "|my (?:web )?search|(?:turned up|found) in (?:the|my) (?:web )?search"
+                    + "|no other (?:sources|coverage))\\b"
                     + "|\\b(?:(?:the )?(?:article|report|source|sources|coverage) )?"
                     + "(?:doesn['’]t|don['’]t|didn['’]t|does not|do not|did not|failed to) "
                     + "(?:state|specify|provide|include|give|list|verify|confirm)\\b[^.!?]*?\\b" + PUBLICATION_DETAIL
-                    + "|\\b" + PUBLICATION_DETAIL + "\\b[^.!?]*?\\b(?:is unknown|is unverified|could not be verified"
+                    + "|\\b(?:(?:that|the|its) (?:[\\w-]+ ){0,4}[\\w-]+['’]s )?"
+                    + PUBLICATION_DETAIL + "\\b[^.!?]*?\\b(?:is unknown|is unverified|could not be verified"
                     + "|cannot be verified|was not specified|falls outside)\\b",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern TIMING_INFERENCE = Pattern.compile(
-            "\\b(?:infer(?:red|ence)?|speculat(?:e|ion)|guess)\\b[^.!?]*?\\b"
-                    + "(?:timing|price action|proximity|sequence)\\b"
-                    + "|\\b(?:based|inferred) (?:(?:only|solely) on (?:the )?(?:timing|price action)"
-                    + "|on (?:the )?(?:timing|price action) alone)\\b",
+            "\\b(?:(?:this|that|it)(?: (?:connection|link|attribution|explanation))? (?:is|was) "
+                    + "(?:(?:only |just |an? )?(?:inferred|inference|speculation|guess) (?:from|based on)"
+                    + "|based (?:only|solely) on|based on)"
+                    + "|I (?:infer|inferred|guess|speculate) (?:from|based on)) "
+                    + "(?:the )?(?:[\\w-]+ ){0,3}(?:timing|price action|proximity|sequence)\\b",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern TRAILING_CLAUSE = Pattern.compile(
-            "(?:[,;]\\s*|\\s+[–—]\\s*)(?:(?:though|although|but|however|and)\\s+)?",
+            "(?:[,;]\\s*|\\s+[–—]\\s*)(?:(?:though|although|but|however|and|so|which|while|as|because)\\s+)?",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern SENTENCE_END = Pattern.compile("(?<=[.!?])\\s+(?=[A-Z\"“])");
     private static final Pattern NONE_PREFIX = Pattern.compile("^NONE\\b", Pattern.CASE_INSENSITIVE);
@@ -267,6 +275,7 @@ public class WebMoveSearch {
     }
 
     private static String cleanSentence(String sentence) {
+        sentence = REPORTING_PREFIX.matcher(sentence).replaceFirst("Reports said ");
         if (TIMING_INFERENCE.matcher(sentence).find()) return "";
         var process = MODEL_PROCESS.matcher(sentence);
         if (!process.find()) return sentence;
@@ -313,7 +322,7 @@ public class WebMoveSearch {
     }
 
     private String cacheKey(String windowKey, String move) {
-        return "eventalpha:move-web:v4:" + model + ":" + windowKey + ":" + move;
+        return "eventalpha:move-web:v5:" + model + ":" + windowKey + ":" + move;
     }
 
     /** The answer text with its cited sources; uncited or NONE answers count as nothing found. */
