@@ -71,12 +71,15 @@ class MoveController {
         }
         String symbol = ticker.toUpperCase(Locale.ROOT);
         var windowMove = repo.windowMove(symbol, windowStart, windowEnd, now);
-        boolean material = repo.canLookBack(symbol, windowStart, windowEnd, now, windowMove);
+        var path = repo.searchPath(symbol, windowStart, windowEnd, now, windowMove);
+        boolean material = path.map(MoveRepository.SearchPath::material).orElse(false);
         String move = describeMove(symbol, windowMove, windowStart, windowEnd);
         if (material && windowMove.filter(m -> m.returnPercent().abs().compareTo(BigDecimal.ONE) <= 0).isPresent()) {
             move += ". The price moved more than 1% from its starting price during the window"
                     + "; look for coverage of that intrawindow move";
         }
+        move += ". Preferred first web query: " + discoveryQuery(repo.tickerName(symbol), symbol,
+                windowStart, windowEnd, path);
         String key = symbol + ":" + windowStart.getEpochSecond() + ":" + windowEnd.getEpochSecond();
         var inWindow = new PublicationRange(windowStart, windowEnd, false);
         var first = searchScope(symbol, key, move, inWindow, http, false);
@@ -93,6 +96,17 @@ class MoveController {
             answer = answer.withComparison(repo.returnsSince(symbol, answer.publishedAt(), windowEnd, now));
         }
         return ResponseEntity.ok(ApiResponse.of(answer, now));
+    }
+
+    static String discoveryQuery(String company, String ticker, Instant start, Instant end,
+            java.util.Optional<MoveRepository.SearchPath> path) {
+        String identity = company == null || company.isBlank() || company.equalsIgnoreCase(ticker)
+                ? ticker : company + " " + ticker;
+        var hint = path.filter(p -> p.hint() != null);
+        if (hint.isPresent()) return identity + " " + DAY.format(hint.get().at()) + " " + hint.get().hint();
+        String from = DAY.format(start);
+        String to = DAY.format(end);
+        return identity + " " + (from.equals(to) ? from : from + " to " + to) + " stock news";
     }
 
     record PublicationRange(Instant start, Instant end, boolean beforeWindow) {

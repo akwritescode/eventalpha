@@ -701,7 +701,7 @@ class ApiIntegrationTests {
 
     @Test
     @org.springframework.transaction.annotation.Transactional
-    void aMondayWindowLooksBackThreeTradingDaysNotThree24Hours() throws Exception {
+    void aMondayWindowDoesNotShowMacroReleasesFromThePreviousWeek() throws Exception {
         // Sessions: Tue 10, Wed 11 (Veterans Day: stocks open), Thu 12, Fri 13. Monday the 16th reaches back to Wed the 11th.
         jdbc.sql("""
                 INSERT INTO market_sessions (day, is_open, open_time, close_time, description, source)
@@ -726,11 +726,74 @@ class ApiIntegrationTests {
                         .param("end", "2026-11-16T11:00:00-05:00"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.summary").value(
-                        "SPY had fallen 2.0% from Nov 11, 4:00 PM to Nov 13, 4:00 PM Eastern, "
-                                + "then rose 1.0% in this window. No verified catalyst found in EventAlpha's sources. "
-                                + "Economic calendar: the Nov 12, 8:30 AM CPI release."))
-                .andExpect(jsonPath("$.data.timeline[?(@.status == 'economic_release')].title")
-                        .value(org.hamcrest.Matchers.contains("Consumer Price Index (CPI)")));
+                        "SPY rose 1.0% for the window. No verified catalyst found in EventAlpha's sources."))
+                .andExpect(jsonPath("$.data.lookbackEligible").value(true))
+                .andExpect(jsonPath("$.data.economicComparison").isEmpty())
+                .andExpect(jsonPath("$.data.timeline[?(@.status == 'economic_release')]").isEmpty());
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void aMondayWindowReachesFridayAfternoonOverTheWeekendButNotThursday() throws Exception {
+        // Monday Nov 16, 10:00 ET: 24 trading hours back skip Saturday and Sunday and end Friday 10:00 ET.
+        jdbc.sql("""
+                INSERT INTO market_sessions (day, is_open, open_time, close_time, description, source)
+                SELECT d, true, '09:30', '16:00', 'test', 'test' FROM unnest(ARRAY['2026-11-12', '2026-11-13']::date[]) d
+                ON CONFLICT (day) DO UPDATE SET is_open = true
+                """).update();
+        clearSeededCalendar();
+        jdbc.sql("""
+                INSERT INTO econ_events (source, event_key, title, event_date, scheduled_at, importance)
+                VALUES ('fred', 'fri-afternoon', 'Surveys of Consumers', '2026-11-13', '2026-11-13 14:00-05', 'medium'),
+                       ('bls', 'thu-morning', 'Consumer Price Index', '2026-11-12', '2026-11-12 08:30-05', 'high')
+                """).update();
+        jdbc.sql("""
+                INSERT INTO price_bars_minute (symbol, started_at, open, close, first_seen_at)
+                SELECT 'SPY', started_at::timestamptz, close, close, now() - interval '1 minute'
+                FROM (VALUES ('2026-11-13 15:59-05', 686.0), ('2026-11-16 10:30-05', 690.0),
+                             ('2026-11-16 10:59-05', 693.0)) bar(started_at, close)
+                """).update();
+        mvc.perform(get("/api/v1/tickers/SPY/move-explanation")
+                        .param("start", "2026-11-16T10:00:00-05:00")
+                        .param("end", "2026-11-16T11:00:00-05:00"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.lookbackEligible").value(true))
+                .andExpect(jsonPath("$.data.timeline[?(@.status == 'economic_release')].id")
+                        .value(org.hamcrest.Matchers.contains("release:fred:fri-afternoon")));
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void aMultiDayWindowKeepsItsOwnReleasesHoweverEarly() throws Exception {
+        loadNov25();
+        // Tuesday 08:30 is inside the window, 29.5 hours before its end: still part of the window.
+        jdbc.sql("""
+                INSERT INTO econ_events (source, event_key, title, event_date, scheduled_at, importance)
+                VALUES ('bls', 'in-window-early', 'Producer Price Index', '2026-11-24', '2026-11-24 08:30-05', 'high')
+                """).update();
+        mvc.perform(get("/api/v1/tickers/SPY/move-explanation")
+                        .param("start", "2026-11-23T12:00:00-05:00")
+                        .param("end", "2026-11-25T14:00:00-05:00"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.timeline[?(@.id == 'release:bls:in-window-early')].timing").value("during"));
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void calendarUsesAnInclusive24TradingHourBoundaryBeforeTheSelectedStart() throws Exception {
+        loadNov25();
+        // The window starts Wednesday Nov 25 at 12:00 ET, so the boundary is Tuesday 12:00 ET.
+        jdbc.sql("""
+                INSERT INTO econ_events (source, event_key, title, event_date, scheduled_at, importance)
+                VALUES ('bls', 'age-boundary', 'Consumer Price Index', '2026-11-24', '2026-11-24 12:00-05', 'high'),
+                       ('bls', 'too-old', 'Producer Price Index', '2026-11-24', '2026-11-24 11:59:59-05', 'high')
+                """).update();
+        mvc.perform(get("/api/v1/tickers/SPY/move-explanation")
+                        .param("start", "2026-11-25T12:00:00-05:00")
+                        .param("end", "2026-11-25T14:00:00-05:00"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.timeline[?(@.id == 'release:bls:age-boundary')].id").value("release:bls:age-boundary"))
+                .andExpect(jsonPath("$.data.timeline[?(@.id == 'release:bls:too-old')]").isEmpty());
     }
 
     @Test
@@ -756,7 +819,8 @@ class ApiIntegrationTests {
                 .andExpect(jsonPath("$.data.sources[0].url").value("https://example.com/a"));
         org.mockito.Mockito.verify(web).search(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq(
                 "SPY rose 2.1% between 12:00 PM and 2:00 PM ET (window starting Wednesday, Nov 25, 2026, ending "
-                        + "Wednesday, Nov 25, 2026). Publication range: 2026-11-25T17:00:00Z through 2026-11-25T19:00:00Z (inclusive)."));
+                        + "Wednesday, Nov 25, 2026). Preferred first web query: SPY Wednesday, Nov 25, 2026 intraday rally."
+                        + " Publication range: 2026-11-25T17:00:00Z through 2026-11-25T19:00:00Z (inclusive)."));
         mvc.perform(get("/api/v1/tickers/SPY/move-web-search")
                         .param("start", java.time.OffsetDateTime.now().minusMinutes(30).toString())
                         .param("end", java.time.OffsetDateTime.now().plusMinutes(30).toString()))

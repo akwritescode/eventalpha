@@ -12,6 +12,7 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +30,8 @@ class MoveRepository {
 
     private static final ZoneId NEW_YORK = ZoneId.of("America/New_York");
     private static final Duration CONTEXT = Duration.ofDays(1);
+    /** Releases before the window count within this much trading time of its start (closed days don't count). */
+    static final Duration RELEASE_LOOKBACK = Duration.ofHours(24);
     private static final BigDecimal LOOKBACK_THRESHOLD = new BigDecimal("1");
     // Keep aligned with the minute-candle collection universe.
     private static final Map<String, String> SECTOR_ETFS = Map.ofEntries(
@@ -41,7 +44,7 @@ class MoveRepository {
     private static final int SECTOR_MOVER_LIMIT = 3;
     /** Index ETFs: their summary names the leading and lagging sectors. */
     private static final Set<String> INDEX_ETFS = Set.of("SPY", "QQQ", "DIA");
-    /** How many trading sessions before the window to look for releases and articles that may explain it. */
+    /** How many trading sessions before the window to look for articles that may explain it. */
     static final int LOOKBACK_TRADING_DAYS = 3;
 
     // A date-only calendar entry has no reliable intraday placement.
@@ -302,7 +305,10 @@ class MoveRepository {
                 .toList();
         var sectorMovers = INDEX_ETFS.contains(ticker) ? sectorMovers(ticker, moves) : null;
 
-        var releases = releases(lookbackEligible ? floor : start, end, cutoff, start, end);
+        // Every release inside the window counts; before it, only on material moves and only within
+        // 24 trading hours of the start, so a Monday window still sees Friday afternoon.
+        Instant releaseFloor = lookbackEligible ? releaseFloor(start) : start;
+        var releases = releases(releaseFloor, end, cutoff, start, end);
         // No verified catalyst: ask JEV whether nearby articles explain the move (title + body).
         var shortlist = candidates(rows, searchEarlier ? floor : start);
         var measured = tickerMove == null ? null : new MoveCauses.MeasuredReturn(tickerMove.measuredStart(),
@@ -391,8 +397,50 @@ class MoveRepository {
 
     private record CalendarDay(LocalDate day, boolean open, LocalTime opensAt, LocalTime closesAt, String description) {}
 
-    boolean canLookBack(String ticker, Instant start, Instant end, Instant cutoff, Optional<PriceMove> move) {
-        return move.isPresent() && materialExcursion(move.get(), path(ticker, start, end, cutoff));
+    record SearchPath(boolean material, String hint, Instant at) {}
+
+    String tickerName(String ticker) {
+        return jdbc.sql("SELECT name FROM ticker_universe WHERE ticker = :ticker")
+                .param("ticker", ticker).query(String.class).optional().orElse("");
+    }
+
+    Optional<SearchPath> searchPath(String ticker, Instant start, Instant end, Instant cutoff, Optional<PriceMove> move) {
+        return move.map(price -> searchPath(price, start, path(ticker, start, end, cutoff)));
+    }
+
+    static SearchPath searchPath(PriceMove move, Instant start, List<Candle> path) {
+        boolean material = materialExcursion(move, path);
+        if (!material) return new SearchPath(false, null, null);
+        var shape = MoveNarrative.shape(move.startPrice(), path);
+        if (shape.dip() && shape.lowAt().atZone(NEW_YORK).getHour() < 12
+                && shape.dipPct().compareTo(LOOKBACK_THRESHOLD.negate()) < 0) {
+            return new SearchPath(true, "morning selloff and recovery", shape.lowAt());
+        }
+        var ending = move.measuredEnd().atZone(NEW_YORK);
+        var lateStart = ending.toLocalDate().atTime(15, 0).atZone(NEW_YORK).toInstant();
+        if (ending.toLocalTime().isAfter(LocalTime.of(15, 0))) {
+            var baseline = path.stream().filter(candle -> candle.startedAt().isBefore(lateStart)
+                            && candle.startedAt().atZone(NEW_YORK).toLocalDate().equals(ending.toLocalDate()))
+                    .reduce((first, last) -> last).map(Candle::close)
+                    .orElse(!start.isBefore(lateStart) ? move.startPrice() : null);
+            if (baseline != null) {
+                var lateChange = move.endPrice().subtract(baseline);
+                var total = move.endPrice().subtract(move.startPrice());
+                if (lateChange.signum() == total.signum()
+                        && lateChange.abs().movePointRight(2).compareTo(baseline) > 0
+                        && lateChange.abs().multiply(BigDecimal.valueOf(2)).compareTo(total.abs()) >= 0) {
+                    return new SearchPath(true, lateChange.signum() > 0 ? "late-session rally" : "late-session selloff",
+                            move.measuredEnd());
+                }
+            }
+        }
+        if (!shape.dip() && !shape.spike() && move.returnPercent().abs().compareTo(LOOKBACK_THRESHOLD) > 0
+                && start.atZone(NEW_YORK).toLocalDate().equals(ending.toLocalDate())) {
+            String session = ending.getHour() < 12 ? "morning" : "intraday";
+            return new SearchPath(true, session + (move.returnPercent().signum() > 0 ? " rally" : " selloff"),
+                    move.measuredEnd());
+        }
+        return new SearchPath(true, null, null);
     }
 
     private static boolean materialExcursion(PriceMove move, List<Candle> path) {
@@ -451,6 +499,38 @@ class MoveRepository {
             return d;
         });
         return from.atStartOfDay(NEW_YORK).toInstant();
+    }
+
+    /** RELEASE_LOOKBACK of trading time before the window start, from the exchange calendar. */
+    Instant releaseFloor(Instant start) {
+        LocalDate day = start.atZone(NEW_YORK).toLocalDate();
+        var sessions = new HashMap<LocalDate, Boolean>();
+        jdbc.sql("SELECT day, is_open FROM market_sessions WHERE day BETWEEN :from AND :to")
+                .param("from", day.minusDays(21)).param("to", day)
+                .query((rs, row) -> sessions.put(rs.getObject("day", LocalDate.class), rs.getBoolean("is_open"))).list();
+        return tradingTimeBefore(start, RELEASE_LOOKBACK, sessions);
+    }
+
+    /**
+     * The instant that leaves {@code amount} of trading-day time between it and {@code start}. Whole
+     * closed days are skipped (weekends, holidays); a day missing from {@code sessions} counts as a
+     * trading day on weekdays. Trading days count in full, not just their session hours.
+     */
+    static Instant tradingTimeBefore(Instant start, Duration amount, Map<LocalDate, Boolean> sessions) {
+        Duration remaining = amount;
+        Instant segmentEnd = start;
+        LocalDate day = start.atZone(NEW_YORK).toLocalDate();
+        for (int i = 0; i < 21; i++, day = day.minusDays(1)) {
+            Instant dayStart = day.atStartOfDay(NEW_YORK).toInstant();
+            boolean open = sessions.getOrDefault(day, day.getDayOfWeek().getValue() <= 5);
+            if (open) {
+                Duration span = Duration.between(dayStart, segmentEnd);
+                if (span.compareTo(remaining) >= 0) return segmentEnd.minus(remaining);
+                remaining = remaining.minus(span);
+            }
+            segmentEnd = dayStart;
+        }
+        return segmentEnd;
     }
 
     /** Articles in the window or the lookback before it that JEV should read: in-window ones first, then the latest. */

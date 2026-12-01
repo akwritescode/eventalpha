@@ -5,13 +5,16 @@ from __future__ import annotations
 
 import argparse
 import json
-from datetime import datetime
+from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlencode
 from urllib.request import urlopen
+from zoneinfo import ZoneInfo
 
 DEFAULT_CASES = Path(__file__).resolve().parents[1] / "evals" / "move_explanations.json"
 WINDOW_FIELDS = ("start", "end", "asOf")
+RELEASE_LOOKBACK = timedelta(hours=24)
+NEW_YORK = ZoneInfo("America/New_York")
 
 
 def instant(value: str) -> datetime:
@@ -19,6 +22,23 @@ def instant(value: str) -> datetime:
     if result.utcoffset() is None:
         raise ValueError(f"Timestamp requires a timezone: {value}")
     return result
+
+
+def economic_release_floor(start: datetime, market_sessions: dict[str, bool]) -> datetime:
+    """Count whole trading dates, using the API's weekday default for missing sessions."""
+    day = start.astimezone(NEW_YORK).date()
+    segment_end = start.astimezone(UTC)
+    remaining = RELEASE_LOOKBACK
+    for _ in range(21):
+        day_start = datetime.combine(day, time.min, NEW_YORK).astimezone(UTC)
+        if market_sessions.get(day.isoformat(), day.weekday() < 5):
+            span = segment_end - day_start
+            if span >= remaining:
+                return segment_end - remaining
+            remaining -= span
+        segment_end = day_start
+        day -= timedelta(days=1)
+    return segment_end
 
 
 def fetch(base_url: str, case: dict) -> dict:
@@ -107,6 +127,7 @@ def grade(case: dict, result: dict) -> dict:
     visible_earlier = any(at < start for at in visible_times)
     selected_source = presentation["source"] if presentation else None
     visible_calendar = presentation["calendar"] if presentation else []
+    macro_floor = start if lookback_eligible is False else economic_release_floor(start, case.get("marketSessions", {}))
     visible_comparison = presentation["comparison"] if presentation else None
     resolved_anchor = instant(visible_comparison["since"]) if visible_comparison else None
     return {
@@ -145,6 +166,14 @@ def grade(case: dict, result: dict) -> dict:
         "visible_calendar_matches_anchor": (selected_source == "calendar") == bool(visible_calendar)
         and all(
             item["id"] in eligible_ids and instant(item["publishedAt"]) == resolved_anchor for item in visible_calendar
+        ),
+        "economic_context_within_24_hours": all(
+            macro_floor <= published <= end
+            for published in (
+                instant(item["publishedAt"])
+                for item in [*evidence.values(), *visible_calendar]
+                if item["status"] == "economic_release"
+            )
         ),
         "failed_search_stays_in_window": not presentation
         or not presentation["webFailed"]
