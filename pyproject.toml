@@ -27,7 +27,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "alembic>=1.20.1",
-    "fakeredis[lua]>=2.26",
+    "fakeredis[lua]>=2.41",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
