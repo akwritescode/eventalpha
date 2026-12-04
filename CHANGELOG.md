@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/akwritescode/eventalpha/compare/v0.10.0...v0.11.0) (2026-12-04)
+
+
+### Features
+
+* **market:** track extra tickers and show calendar returns ([7d92e2f](https://github.com/akwritescode/eventalpha/commit/7d92e2f264cd7d65a4717f3ec260ae799341f5f8))
+
 ## [0.10.0](https://github.com/akwritescode/eventalpha/compare/v0.9.0...v0.10.0) (2026-12-01)
 
 
