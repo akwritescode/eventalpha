@@ -91,8 +91,10 @@ const articleSentiment = {
 };
 
 function Returns({ result, context }: { result: Explanation; context: MoveContext }) {
-  const { comparison, kind } = context;
+  const { kind } = context;
+  const comparison = displayedComparison(context);
   const priceMoves = displayedPrices(result, context);
+  const calendarWindowFallback = kind === 'calendar' && !comparison && priceMoves.length > 0;
   const missing = !priceMoves.some(p => p.symbol === result.ticker);
   const message = missing ? result.priceUnavailableReason
     ?? (comparison
@@ -110,9 +112,10 @@ function Returns({ result, context }: { result: Explanation; context: MoveContex
   return (
     <>
       {message && <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{message}</Typography>}
-      {comparison && (
+      {(comparison || calendarWindowFallback) && (
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 0.5 }}>
-          Price change since {kind === 'calendar' ? 'the release' : 'publication'} · {stamp(comparison.since)}
+          {calendarWindowFallback ? 'Release-time prices unavailable · Price change for the selected window'
+            : comparison && `Price change since ${kind === 'calendar' ? 'the release' : 'publication'} · ${stamp(comparison.since)}`}
         </Typography>
       )}
       <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))' }}>
@@ -239,7 +242,7 @@ function EconomicCalendar({ releases, anchor, since, ordered }: {
 /** One-line stand-in for an older result in the chat: ticker, window, its return; click to expand. */
 export function MoveResultSummary({ result, web, onExpand }: { result: Explanation; web?: WebSearch; onExpand: () => void }) {
   const context = moveContext(result, web);
-  const { comparison } = context;
+  const comparison = displayedComparison(context);
   const move = displayedPrices(result, context).find(p => p.symbol === result.ticker);
   const color = !move || move.returnPercent === 0 ? T.fgSecondary : move.returnPercent > 0 ? T.up : T.down;
   return (
@@ -276,8 +279,13 @@ function webFoundNothing(web?: WebSearch) {
 
 type MoveContext = { kind: 'official' | 'web' | 'calendar' | 'window'; comparison?: ReturnComparison | null };
 
+function displayedComparison(context: MoveContext) {
+  if (context.kind === 'calendar' && !context.comparison?.priceMoves.length) return null;
+  return context.comparison;
+}
+
 function displayedPrices(result: Explanation, context: MoveContext) {
-  return context.comparison?.priceMoves ?? result.priceMoves;
+  return displayedComparison(context)?.priceMoves ?? result.priceMoves;
 }
 
 function moveContext(result: Explanation, web?: WebSearch): MoveContext {
@@ -384,7 +392,7 @@ export function MoveResult({ result, web }: { result: Explanation; web?: WebSear
         {replayed && <Pill tone={{ fg: T.amber, bg: alpha(T.amber, 0.14) }}>As known at window end</Pill>}
       </Stack>
 
-      <Returns result={result} context={context} />
+      {context.kind !== 'calendar' && <Returns result={result} context={context} />}
 
       {context.kind === 'official' && (
         <Box sx={{ mt: 2, pl: 1.5, py: 0.5, borderLeft: `3px solid ${T.amber}` }}>
@@ -410,8 +418,13 @@ export function MoveResult({ result, web }: { result: Explanation; web?: WebSear
           <Timeline items={evidence} anchor={anchor} ordered={Boolean(presented)} />
         </>
       )}
-      {releases.length > 0 && <EconomicCalendar releases={releases} anchor={anchor}
-        since={context.comparison?.since} ordered={Boolean(presented)} />}
+      {(releases.length > 0 || context.kind === 'calendar') && (
+        <Box component="section" aria-label="Economic calendar" sx={{ mt: 2 }}>
+          {releases.length > 0 && <EconomicCalendar releases={releases} anchor={anchor}
+            since={context.comparison?.since} ordered={Boolean(presented)} />}
+          {context.kind === 'calendar' && <Box sx={{ mt: 1 }}><Returns result={result} context={context} /></Box>}
+        </Box>
+      )}
       {noCatalyst && <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }} aria-live="polite">
         No verified catalyst found.
       </Typography>}

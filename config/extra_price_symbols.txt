@@ -1,0 +1,4 @@
+# One ticker per line for minute-price collection outside the index snapshot.
+ANT
+CBRS
+CRDO

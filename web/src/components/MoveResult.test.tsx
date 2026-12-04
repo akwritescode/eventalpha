@@ -75,9 +75,10 @@ it('falls back to release-anchored returns and keeps calendar context collapsed'
     }],
   }} web={{ status: 'done', answer: { answer: null, sources: [], available: true } }} />);
 
-  expect(screen.getByLabelText('TSLA -2%')).toBeInTheDocument();
-  expect(screen.getByLabelText('XLY -0.5%')).toBeInTheDocument();
-  expect(screen.getByLabelText('SPY -0.25%')).toBeInTheDocument();
+  const calendar = within(screen.getByRole('region', { name: 'Economic calendar' }));
+  expect(calendar.getByLabelText('TSLA -2%')).toBeVisible();
+  expect(calendar.getByLabelText('XLY -0.5%')).toBeVisible();
+  expect(calendar.getByLabelText('SPY -0.25%')).toBeVisible();
   expect(screen.queryByLabelText('TSLA -1%')).not.toBeInTheDocument();
   expect(screen.queryByText(/From the web|No verified catalyst|Evidence timeline/)).not.toBeInTheDocument();
   const preview = screen.getByText('Economic calendar context');
@@ -87,6 +88,27 @@ it('falls back to release-anchored returns and keeps calendar context collapsed'
   expect(preview.closest('details')).toHaveAttribute('open');
   expect(screen.getByText(/Scheduled release · Nov 25/)).toBeInTheDocument();
   expect(screen.queryByText(/First seen|Nov 20|Published/)).not.toBeInTheDocument();
+});
+
+it('labels window returns when calendar context has no release-anchored prices', () => {
+  const since = '2025-04-15T21:25:00Z';
+  render(<MoveResult result={{
+    ...base,
+    priceMoves: [{ symbol: 'NVDA', returnPercent: 2 }],
+    presentation: {
+      source: 'calendar', timeline: [], webAnswer: null, webFailed: false, noCatalyst: false, summary: '',
+      comparison: { since, priceMoves: [] },
+      calendar: [{
+        id: 'release:test', title: 'Economic release', url: 'https://example.com/release', publishedAt: since,
+        firstSeenAt: since,
+        timing: 'during', status: 'economic_release', originalId: null, verifiedAt: null,
+      }],
+    },
+  }} />);
+  const calendar = within(screen.getByRole('region', { name: 'Economic calendar' }));
+  expect(calendar.getByLabelText('NVDA +2%')).toBeVisible();
+  expect(calendar.getByText(/Price change for the selected window/)).toBeVisible();
+  expect(calendar.queryByText(/Price change since the release/)).not.toBeInTheDocument();
 });
 
 it('moves calendar context out of the summary for every release the API names', () => {

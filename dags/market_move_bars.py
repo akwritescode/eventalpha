@@ -1,4 +1,4 @@
-"""Collect completed regular-session minute candles for every S&P 500, Nasdaq-100 and Dow 30 member."""
+"""Collect regular-session minute candles for index members, benchmark ETFs, and configured extra tickers."""
 
 from __future__ import annotations
 

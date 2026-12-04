@@ -1,4 +1,4 @@
-"""Symbols the minute-candle collector covers: every index member plus the benchmark ETFs."""
+"""Minute-candle coverage for index members, benchmark ETFs, and extra symbols."""
 
 from __future__ import annotations
 
@@ -14,7 +14,12 @@ SECTOR_ETFS = {"XLC", "XLY", "XLP", "XLE", "XLF", "XLV", "XLI", "XLB", "XLRE", "
 
 
 def collection_symbols(engine: Engine, snapshot: Path) -> list[str]:
-    """Read the reviewed snapshot (no publisher requests) and mirror it into `index_members`."""
+    """Mirror the reviewed snapshot into `index_members` and add configured price symbols."""
     members = load_snapshot(snapshot)
+    try:
+        extra_lines = snapshot.with_name("extra_price_symbols.txt").read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        extra_lines = []
+    extra_symbols = {symbol.strip().upper() for line in extra_lines if (symbol := line.partition("#")[0]).strip()}
     sync_members(engine, members)
-    return sorted(set(members.all_symbols()) | BENCHMARKS | SECTOR_ETFS)
+    return sorted(set(members.all_symbols()) | BENCHMARKS | SECTOR_ETFS | extra_symbols)
