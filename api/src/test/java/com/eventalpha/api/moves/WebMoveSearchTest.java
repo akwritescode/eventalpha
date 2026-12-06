@@ -5,12 +5,39 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.anthropic.models.messages.CitationsWebSearchResultLocation;
 import com.anthropic.models.messages.TextBlock;
 import com.anthropic.models.messages.TextCitation;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class WebMoveSearchTest {
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void cachesArticleDetailsForSevenDaysAndKeysThemByTickerAndExcerpt() {
+        var redis = org.mockito.Mockito.mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+        org.springframework.data.redis.core.ValueOperations<String, String> values =
+                org.mockito.Mockito.mock(org.springframework.data.redis.core.ValueOperations.class);
+        org.mockito.Mockito.when(redis.opsForValue()).thenReturn(values);
+        var web = new WebMoveSearch("", "test", redis);
+        var source = new WebMoveSearch.Source("Report", "https://example.com/report", "Demand slowed.", "bearish");
+        var bare = new WebMoveSearch.Source(source.title(), source.url());
+        var keys = org.mockito.ArgumentCaptor.forClass(String.class);
+        var payload = org.mockito.ArgumentCaptor.forClass(String.class);
+
+        assertThat(web.articleDetailsFor("CBRS", new WebMoveSearch.CitedArticle(source, null, "Demand slowed.")))
+                .isEqualTo(source);
+        org.mockito.Mockito.verify(values).setIfAbsent(keys.capture(), payload.capture(),
+                org.mockito.ArgumentMatchers.eq(Duration.ofDays(7)));
+        org.mockito.Mockito.when(values.get(keys.getValue())).thenReturn(payload.getValue());
+
+        var article = new WebMoveSearch.CitedArticle(bare, null, "Demand slowed.");
+        assertThat(web.articleDetailsFor("cbrs", article)).isEqualTo(source);
+        assertThat(web.articleDetailsFor("NVDA", article)).isEqualTo(bare);
+        assertThat(web.articleDetailsFor("CBRS", new WebMoveSearch.CitedArticle(bare, null, "Demand rose.")))
+                .isEqualTo(bare);
+    }
 
     @Test
     void countsOnlyACompletedExplicitNoneAsARejection() {

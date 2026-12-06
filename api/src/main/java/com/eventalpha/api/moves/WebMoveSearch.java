@@ -11,6 +11,9 @@ import com.anthropic.models.messages.TextCitation;
 import com.anthropic.models.messages.WebSearchTool20250305;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -18,6 +21,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -102,6 +106,7 @@ public class WebMoveSearch {
             DateTimeFormatter.ofPattern("MMM d", Locale.US), DateTimeFormatter.ofPattern("MMMM d", Locale.US),
             DateTimeFormatter.ISO_LOCAL_DATE);
     private static final Duration CACHE_TTL = Duration.ofDays(1);
+    private static final Duration ARTICLE_DETAILS_TTL = Duration.ofDays(7);
     private static final String FIELD = "\u001f";
     private static final String RECORD = "\u001e";
 
@@ -175,7 +180,21 @@ public class WebMoveSearch {
             log.warn("Web search for a move failed: {}", e.getClass().getSimpleName());
             return WebAnswer.none(false); // not cached: try again next time
         }
-        if (answer.available()) cachePut(key, encode(answer));
+        if (answer.available()) {
+            // The window key starts with the ticker, followed by its start and end epochs.
+            String ticker = windowKey.split(":", 2)[0];
+            var details = new LinkedHashMap<String, Source>();
+            for (var article : answer.articles()) {
+                var source = articleDetailsFor(ticker, article);
+                details.put(source.url(), source);
+            }
+            if (!details.isEmpty()) {
+                answer = new WebAnswer(answer.answer(),
+                        answer.sources().stream().map(s -> details.getOrDefault(s.url(), s)).toList(),
+                        true, answer.publishedAt(), answer.comparison(), answer.articles());
+            }
+            cachePut(key, encode(answer));
+        }
         return answer;
     }
 
@@ -208,7 +227,15 @@ public class WebMoveSearch {
         if (client == null) return Optional.empty();
         List<CitedArticle> articles = cachedArticles(ticker, start, end, requireTimestamp);
         if (articles.isEmpty()) return Optional.empty();
-        var answer = reviewArticles(move, articles).answer();
+        var candidates = articles.stream().map(article -> new CitedArticle(articleDetailsFor(ticker, article),
+                article.publishedAt(), article.excerpt())).toList();
+        var answer = reviewArticles(move, candidates).answer().map(reviewed -> {
+            var source = reviewed.sources().getFirst();
+            var article = candidates.stream().filter(candidate -> candidate.source().url().equals(source.url()))
+                    .findFirst().orElseThrow();
+            var details = articleDetailsFor(ticker, new CitedArticle(source, article.publishedAt(), article.excerpt()));
+            return new WebAnswer(reviewed.answer(), List.of(details), true, reviewed.publishedAt(), reviewed.comparison());
+        });
         answer.ifPresent(a -> cachePut(cacheKey(windowKey, move), encode(a)));
         return answer;
     }
@@ -232,7 +259,11 @@ public class WebMoveSearch {
             var article = articles.get(i);
             input.append("\nArticle ").append(i + 1).append(" published ")
                     .append(article.publishedAt() == null ? "at an unverified time" : article.publishedAt())
-                    .append(": ").append(article.source().title()).append("\n").append(article.excerpt());
+                    .append(": ").append(article.source().title());
+            if (article.source().summary() != null && article.source().sentiment() != null) {
+                input.append(" (article details already available)");
+            }
+            input.append("\n").append(article.excerpt());
         }
         // Haiku thinks by default and thinking counts toward max_tokens: 512 cut answers off mid-quote.
         var params = MessageCreateParams.builder().model(model).maxTokens(2048)
@@ -245,7 +276,8 @@ public class WebMoveSearch {
                         + "A causal report about another move, a coincident event, or a price recap is insufficient. "
                         + "Write the article number on line one, one reader-facing sentence attributing the cause "
                         + "to the publication or its reporting on line two (do not say 'Article 1'), and a verbatim "
-                        + "supporting quote from that excerpt on line three. Add a fourth line: "
+                        + "supporting quote from that excerpt on line three. If article details are not already "
+                        + "available for the chosen article, add a fourth line: "
                         + "ARTICLE: article number | bearish/bullish/neutral | summary. Use one sentiment label "
                         + "relative to the ticker, and one short sentence grounded in that excerpt. "
                         + "If there is no match, write NONE.")
@@ -276,8 +308,9 @@ public class WebMoveSearch {
         if (index >= articles.size()) return Optional.empty();
         var article = articles.get(index);
         // The reviewer never sees URLs; its details line always describes the article it chose on line one.
-        var source = articleDetails(sections[1], Map.of(), article.source())
-                .getOrDefault(article.source().url(), article.source());
+        var existing = article.source();
+        var source = existing.summary() != null && existing.sentiment() != null ? existing
+                : articleDetails(sections[1], Map.of(), existing).getOrDefault(existing.url(), existing);
         // The model often wraps the quote in quotation marks; they are not part of the excerpt.
         String quote = lines[2].strip().replaceAll("^[\"“”']+|[\"“”']+$", "");
         return CauseSummarizer.supportedReason(new CauseSummarizer.CauseReason(lines[1], quote), article.excerpt())
@@ -480,6 +513,39 @@ public class WebMoveSearch {
 
     private static String cacheField(String value) {
         return value == null ? "" : clean(value).replace(RECORD, " ");
+    }
+
+    Source articleDetailsFor(String ticker, CitedArticle article) {
+        var source = article.source();
+        String identity = String.join(FIELD, model, ticker.toUpperCase(Locale.ROOT), clean(source.url()),
+                clean(article.excerpt()));
+        String key = "eventalpha:move-web-article-details:v1:" + sha256(identity);
+        var cached = cacheGet(key);
+        if (cached.isPresent()) {
+            var fields = cached.get().split(FIELD, -1);
+            if (fields.length == 2 && !fields[0].isBlank()
+                    && List.of("bullish", "bearish", "neutral").contains(fields[1])) {
+                return new Source(source.title(), source.url(), fields[0], fields[1]);
+            }
+        }
+        if (source.summary() != null && source.sentiment() != null) {
+            try {
+                redis.opsForValue().setIfAbsent(key, cacheField(source.summary()) + FIELD + source.sentiment(),
+                        ARTICLE_DETAILS_TTL);
+            } catch (RuntimeException e) {
+                log.debug("Web article details cache write failed: {}", e.getClass().getSimpleName());
+            }
+        }
+        return source;
+    }
+
+    private static String sha256(String value) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private Optional<String> cacheGet(String key) {
