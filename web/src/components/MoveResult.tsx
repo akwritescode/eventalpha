@@ -1,5 +1,5 @@
 import React, { useId } from 'react';
-import { Alert, Box, CircularProgress, Link, Stack, Typography } from '@mui/material';
+import { Alert, Box, CircularProgress, Link, Stack, Tooltip, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import ArrowDropDownRounded from '@mui/icons-material/ArrowDropDownRounded';
 import ArrowDropUpRounded from '@mui/icons-material/ArrowDropUpRounded';
@@ -17,6 +17,7 @@ type Evidence = {
   status: 'original_source' | 'verified_discovery' | 'unverified_lead' | 'economic_release' | 'market_commentary' | 'explains_move';
   causeScore?: number | null; // JEV's probability that the article explains the move
   sentiment?: 'bullish' | 'bearish' | 'neutral' | null;
+  summary?: string | null;
   originalId: string | null;
   verifiedAt: string | null;
 };
@@ -89,6 +90,16 @@ const articleSentiment = {
   bearish: { label: 'Bearish', color: T.down },
   neutral: { label: 'Neutral', color: T.fgSecondary },
 };
+
+const AI_SUMMARY = 'AI summary of this article, not the publisher\'s own text';
+
+/** Nothing when the sentiment is unknown. `ai`: the label came from the web-search model, not scoring. */
+function ArticleSentiment({ sentiment, ai = false }: { sentiment?: keyof typeof articleSentiment | null; ai?: boolean }) {
+  const badge = sentiment ? articleSentiment[sentiment] : undefined;
+  if (!badge) return null;
+  return <Pill title={ai ? 'AI-assessed sentiment for this ticker' : 'Article sentiment'}
+    tone={{ fg: badge.color, bg: alpha(badge.color, 0.12) }}>{badge.label}</Pill>;
+}
 
 function Returns({ result, context }: { result: Explanation; context: MoveContext }) {
   const { kind } = context;
@@ -186,11 +197,7 @@ function Timeline({ items, anchor, ordered = false }: { items: Evidence[]; ancho
             <Typography variant="caption" color={item.status === 'explains_move' ? 'primary' : 'text.secondary'}>
               {labels[item.status]}{item.causeScore != null ? ` · JEV ${item.causeScore.toFixed(2)}` : ''}
             </Typography>
-            {item.sentiment && articleSentiment[item.sentiment] && (
-              <Pill title="Article sentiment" tone={{
-                fg: articleSentiment[item.sentiment].color, bg: alpha(articleSentiment[item.sentiment].color, 0.12),
-              }}>{articleSentiment[item.sentiment].label}</Pill>
-            )}
+            {item.status !== 'economic_release' && <ArticleSentiment sentiment={item.sentiment} />}
           </Stack>
           <Typography sx={{ mt: 0.25 }}>
             {!isXPost(item) && /^https?:\/\//i.test(item.url)
@@ -203,6 +210,7 @@ function Timeline({ items, anchor, ordered = false }: { items: Evidence[]; ancho
               <> · <Link href={`#move-${anchor}-${item.originalId}`}>Original evidence</Link></>
             )}
           </Typography>
+          {item.summary && <Typography variant="body2" color="text.secondary">{item.summary}</Typography>}
           <Typography variant="caption" color="text.secondary">
             {item.status === 'economic_release' ? (
               <>Scheduled release · {calendarStamp.format(new Date(item.publishedAt))}</>
@@ -261,7 +269,7 @@ export function MoveResultSummary({ result, web, onExpand }: { result: Explanati
 
 export type WebAnswer = {
   answer: string | null;
-  sources: { title: string; url: string }[];
+  sources: { title: string; url: string; summary?: string | null; sentiment?: keyof typeof articleSentiment | null }[];
   available: boolean;
   publishedAt?: string | null;
   comparison?: ReturnComparison | null;
@@ -334,9 +342,22 @@ function WebSection({ web }: { web: WebSearch }) {
           {web.answer.publishedAt && (
             <Typography variant="caption" color="text.secondary">Published {stamp(web.answer.publishedAt)}</Typography>
           )}
-          <Stack direction="row" gap={1.5} flexWrap="wrap" sx={{ mt: 0.75 }}>
+          <Stack gap={1} sx={{ mt: 0.75 }}>
             {web.answer.sources.filter(s => isWebUrl(s.url)).map(s => (
-              <Link key={s.url} href={s.url} target="_blank" rel="noopener noreferrer" variant="caption">{s.title}</Link>
+              <Box key={s.url}>
+                <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+                  <Link href={s.url} target="_blank" rel="noopener noreferrer" variant="caption">{s.title}</Link>
+                  <ArticleSentiment sentiment={s.sentiment} ai />
+                </Stack>
+                {s.summary && (
+                  <Tooltip title={AI_SUMMARY} describeChild placement="bottom-start">
+                    <Typography variant="body2" color="text.secondary" tabIndex={0}
+                      sx={{ width: 'fit-content', textDecoration: 'underline dotted', textUnderlineOffset: 3 }}>
+                      {s.summary}
+                    </Typography>
+                  </Tooltip>
+                )}
+              </Box>
             ))}
           </Stack>
         </>

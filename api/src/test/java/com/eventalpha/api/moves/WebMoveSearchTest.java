@@ -210,6 +210,47 @@ class WebMoveSearchTest {
     }
 
     @Test
+    void attachesDetailsOnlyToCitedUrls() {
+        String url = "https://example.com/report";
+        String text = "Reports said the stock fell on weaker demand.\n"
+                + "ARTICLE: " + url + " | bearish | The company's biggest customer reported weaker demand.\n"
+                + "ARTICLE: https://example.com/other | bullish | Uncited article.";
+        var result = WebMoveSearch.parse(List.of(cited(text, url, "Report")));
+        assertThat(result.answer()).isEqualTo("Reports said the stock fell on weaker demand.");
+        assertThat(result.sources()).containsExactly(new WebMoveSearch.Source("Report", url,
+                "The company's biggest customer reported weaker demand.", "bearish"));
+    }
+
+    @Test
+    void stripsDetailLinesThatAreIndentedNumberedOrRunOn() {
+        String url = "https://example.com/report";
+        String text = "Reports said the stock fell on weaker demand. article: " + url
+                + " | Bearish | The biggest customer cut orders.\n  2. ARTICLE: <" + url + "> | bullish | Duplicate.";
+        var result = WebMoveSearch.parse(List.of(cited(text, url, "Report")));
+        assertThat(result.answer()).isEqualTo("Reports said the stock fell on weaker demand.");
+        assertThat(result.sources()).containsExactly(
+                new WebMoveSearch.Source("Report", url, "The biggest customer cut orders.", "bearish"));
+        // Prose that merely mentions an article is not a detail line.
+        String prose = "Reports said the Reuters article: shares fell on weaker demand.";
+        assertThat(WebMoveSearch.parse(List.of(cited(prose, url, "Report"))).answer()).isEqualTo(prose);
+    }
+
+    @Test
+    void reusedAnswerAttachesDetailsToTheChosenArticleWithoutAUrl() {
+        var article = new WebMoveSearch.CitedArticle(new WebMoveSearch.Source("Demand report", "https://example.com/d"),
+                null, "Shares fell after the company said its biggest customer cut orders on Monday.");
+        String response = "1\nReports said shares fell after the biggest customer cut orders.\n"
+                + "\"Shares fell after the company said its biggest customer cut orders\"\n"
+                + "4. ARTICLE: 1 | bearish | The biggest customer cut orders.";
+        var answer = WebMoveSearch.reusedAnswer(response, List.of(article)).orElseThrow();
+        assertThat(answer.sources()).containsExactly(new WebMoveSearch.Source("Demand report", "https://example.com/d",
+                "The biggest customer cut orders.", "bearish"));
+        String inline = "1\nReports said shares fell after the biggest customer cut orders.\n"
+                + "Shares fell after the company said its biggest customer cut orders ARTICLE: 1 | bearish | Orders cut.";
+        assertThat(WebMoveSearch.reusedAnswer(inline, List.of(article))).isPresent();
+    }
+
+    @Test
     void nonethelessIsNotTheNoneSentinel() {
         String text = "Nonetheless, reports said the tariff delay drove the rebound.";
         assertThat(WebMoveSearch.parse(List.of(cited(text, "https://example.com/a", "Report"))).answer())

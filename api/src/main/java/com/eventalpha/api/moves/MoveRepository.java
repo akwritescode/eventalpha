@@ -77,6 +77,8 @@ class MoveRepository {
             WITH visible_articles AS (
                 SELECT id, title, url, source, published_at, ingested_at, updated_at, content_hash,
                        COALESCE(NULLIF(BTRIM(body), ''), summary) AS body,
+                       -- Publisher summaries only: an article body's opening is often boilerplate or licensed copy.
+                       NULLIF(BTRIM(summary), '') AS preview,
                        tickers @> ARRAY[:ticker]::varchar[] AS direct_match
                 FROM articles
                 WHERE (tickers @> ARRAY[:ticker]::varchar[] OR (:includeMarketNews AND source = 'rss:federal_reserve'))
@@ -96,7 +98,7 @@ class MoveRepository {
                              AND a.source IN ('sec_edgar', 'rss:prnewswire_all', 'rss:prnewswire_earnings')
                              AND score.materiality >= 2.5 AND score.company_specific >= 0.8
                         THEN score.materiality END AS catalyst_materiality,
-                   a.body, a.content_hash, a.direct_match, score.sentiment
+                   a.body, a.content_hash, a.direct_match, score.sentiment, LEFT(a.preview, 281) AS preview
             FROM visible_articles a
             LEFT JOIN LATERAL (
                 SELECT s.materiality, s.company_specific, s.scored_at, s.sentiment
@@ -113,7 +115,7 @@ class MoveRepository {
                    'article:' || a.id,
                    CASE WHEN a.id IS NOT NULL THEN x.verified_at END,
                    CASE WHEN a.id IS NULL THEN x.first_seen_at ELSE GREATEST(x.verified_at, a.updated_at) END, NULL,
-                   NULL, NULL, false, NULL
+                   NULL, NULL, false, NULL, NULL
             FROM x_leads x
             LEFT JOIN visible_articles a ON a.id = x.article_id AND a.content_hash = x.article_content_hash
                 AND a.published_at <= :cutoff AND a.ingested_at <= :cutoff AND a.updated_at <= :cutoff
@@ -205,7 +207,7 @@ class MoveRepository {
     /** causeScore: JEV's probability that the article explains the move, when it was asked. */
     record Evidence(String id, String source, String title, String url, Instant publishedAt, Instant firstSeenAt,
                     String timing, String status, String originalId, Instant verifiedAt, Double causeScore,
-                    String sentiment) {}
+                    String sentiment, String summary) {}
 
     record Catalyst(String summary, String evidenceId) {}
 
@@ -266,10 +268,12 @@ class MoveRepository {
                     // An article that only reports the move ("Chip stocks rally") is shown, but never a cause.
                     boolean commentary = rs.getString("status").equals("original_source")
                             && MarketCommentary.isCommentary(rs.getString("title"));
+                    String preview = rs.getString("preview");
+                    if (preview != null && preview.length() > 280) preview = preview.substring(0, 279) + "…";
                     var evidence = new Evidence(rs.getString("id"), rs.getString("source"), rs.getString("title"),
                             rs.getString("url"), published, Sql.instant(rs, "first_seen_at"), timing,
                             commentary ? "market_commentary" : rs.getString("status"), rs.getString("original_id"),
-                            Sql.instant(rs, "verified_at"), null, rs.getString("sentiment"));
+                            Sql.instant(rs, "verified_at"), null, rs.getString("sentiment"), preview);
                     return new TimelineRow(evidence, Sql.instant(rs, "available_at"),
                             commentary ? null : Sql.nullableDouble(rs, "catalyst_materiality"),
                             rs.getString("body"), rs.getString("content_hash"), rs.getBoolean("direct_match"));
@@ -331,7 +335,7 @@ class MoveRepository {
                 MoveCauses.Cause::probability));
         articleTimeline = articleTimeline.stream().map(e -> scores.containsKey(e.id())
                 ? new Evidence(e.id(), e.source(), e.title(), e.url(), e.publishedAt(), e.firstSeenAt(), e.timing(),
-                        "explains_move", e.originalId(), e.verifiedAt(), scores.get(e.id()), e.sentiment())
+                        "explains_move", e.originalId(), e.verifiedAt(), scores.get(e.id()), e.sentiment(), e.summary())
                 : e).toList();
         var timeline = Stream.concat(articleTimeline.stream(), releases.stream().map(ReleaseRow::evidence))
                 .sorted(Comparator.comparing(Evidence::publishedAt).thenComparing(Evidence::id)).toList();
@@ -561,7 +565,7 @@ class MoveRepository {
                             "macro", title.equalsIgnoreCase(name) ? title : title + " (" + name + ")",
                             releaseUrl(rs.getString("source"), rs.getString("event_key"), title), at,
                             Sql.instant(rs, "fetched_at"), timing,
-                            "economic_release", null, null, null, null);
+                            "economic_release", null, null, null, null, null);
                     return new ReleaseRow(new Release(name, at, rs.getString("importance").equals("high")), evidence);
                 }).list();
     }

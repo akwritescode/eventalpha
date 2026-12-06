@@ -129,6 +129,34 @@ it('moves calendar context out of the summary for every release the API names', 
   expect(screen.getByText('Economic calendar context')).toHaveTextContent(/import prices/);
 });
 
+it('shows a web article summary and sentiment alongside its citation', async () => {
+  render(<MoveResult result={base} web={{ status: 'done', answer: {
+    answer: 'Reports linked the drop to weaker demand.', available: true,
+    sources: [{
+      title: 'Market report', url: 'https://example.com/report', sentiment: 'bearish',
+      summary: 'A major customer reported weaker demand.',
+    }],
+  } }} />);
+  expect(screen.getByRole('link', { name: 'Market report' })).toBeVisible();
+  expect(screen.getByText('Bearish')).toBeVisible();
+  const summary = screen.getByText('A major customer reported weaker demand.');
+  expect(summary).toBeVisible();
+  fireEvent.mouseOver(summary);
+  expect(await screen.findByRole('tooltip')).toHaveTextContent(/AI summary/);
+});
+
+it('shows no sentiment pill and no AI tooltip when the details are missing', () => {
+  render(<MoveResult result={{ ...base, timeline: [{ ...base.timeline[0], sentiment: null, summary: 'Filed 8-K.' }] }}
+    web={{ status: 'done', answer: {
+      answer: 'Reports linked the drop to weaker demand.', available: true,
+      sources: [{ title: 'Market report', url: 'https://example.com/report' }],
+    } }} />);
+  expect(screen.queryByText('Unrated')).not.toBeInTheDocument();
+  expect(screen.queryByTitle('Article sentiment')).not.toBeInTheDocument();
+  fireEvent.mouseOver(screen.getByText('Filed 8-K.'));
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+});
+
 it('renders web citations only for HTTP and HTTPS URLs', () => {
   render(<MoveResult result={base} web={{ status: 'done', answer: {
     answer: 'Attributed news coverage.', available: true,
