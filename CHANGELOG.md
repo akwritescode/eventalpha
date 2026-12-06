@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.12.0](https://github.com/akwritescode/eventalpha/compare/v0.11.0...v0.12.0) (2026-12-06)
+
+
+### Features
+
+* **moves:** cache web article summaries and sentiment ([86d53e7](https://github.com/akwritescode/eventalpha/commit/86d53e7a728b5ac925de9a6104b439f7c7e59ef1))
+* **moves:** summarize and rate cited web articles ([4283f6e](https://github.com/akwritescode/eventalpha/commit/4283f6e7452c1cb1b840119101d0a2361d6cbc6d))
+
 ## [0.11.0](https://github.com/akwritescode/eventalpha/compare/v0.10.0...v0.11.0) (2026-12-04)
 
 
