@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.eventalpha.api.moves.MoveQuestionParser;
 import com.eventalpha.api.moves.MoveQuestionParser.ParsedQuestion;
 import com.eventalpha.api.moves.MoveQuestionParser.WindowKind;
+import com.eventalpha.api.moves.WebArticleArchiveFixture;
 import com.jayway.jsonpath.JsonPath;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -40,6 +41,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -65,6 +67,14 @@ class ApiIntegrationTests {
 
     @Autowired
     StringRedisTemplate redis;
+
+    @Autowired
+    JdbcTemplate jdbcTemplate;
+
+    @Test
+    void archivesWebArticleObservationThroughTheReadOnlyPool() throws Exception {
+        WebArticleArchiveFixture.verify(jdbcTemplate);
+    }
 
     @LocalServerPort
     int port;

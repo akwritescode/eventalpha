@@ -423,5 +423,40 @@ UPDATE econ_events AS event
 
 UPDATE alembic_version SET version_num='ae4c7239f5d1' WHERE alembic_version.version_num = 'd2f4a6b8c0e1';
 
+-- Running upgrade ae4c7239f5d1 -> f19aa4bc204e
+
+CREATE TABLE web_article_observations (
+            id BIGSERIAL PRIMARY KEY,
+            batch_id UUID NOT NULL,
+            candidate_number INTEGER NOT NULL,
+            ticker TEXT NOT NULL,
+            source_url TEXT NOT NULL,
+            title TEXT NOT NULL,
+            excerpt TEXT NOT NULL,
+            published_at TIMESTAMPTZ,
+            observed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            window_start TIMESTAMPTZ NOT NULL,
+            window_end TIMESTAMPTZ NOT NULL,
+            move_prompt TEXT NOT NULL,
+            claude_model TEXT NOT NULL,
+            claude_summary TEXT,
+            claude_sentiment TEXT,
+            claude_answer TEXT,
+            review_status TEXT NOT NULL,
+            selected BOOLEAN NOT NULL,
+            jev_sentiment TEXT,
+            jev_scores JSONB,
+            jev_model TEXT,
+            jev_questions_version TEXT,
+            jev_scored_at TIMESTAMPTZ,
+            jev_attempts INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX ix_web_article_observations_ticker_observed ON web_article_observations (ticker, observed_at);
+        CREATE INDEX ix_web_article_observations_observed ON web_article_observations (observed_at);
+        CREATE INDEX ix_web_article_observations_pending_jev ON web_article_observations (jev_attempts, id)
+            WHERE jev_scored_at IS NULL AND jev_attempts < 3;
+
+UPDATE alembic_version SET version_num='f19aa4bc204e' WHERE alembic_version.version_num = 'ae4c7239f5d1';
+
 COMMIT;
 

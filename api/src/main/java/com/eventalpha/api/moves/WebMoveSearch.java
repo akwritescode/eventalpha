@@ -31,6 +31,7 @@ import java.util.Set;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
@@ -141,12 +142,19 @@ public class WebMoveSearch {
     private final AnthropicClient client;
     private final String model;
     private final StringRedisTemplate redis;
+    private final WebArticleArchive archive;
 
+    WebMoveSearch(String apiKey, String model, StringRedisTemplate redis) {
+        this(apiKey, model, redis, null);
+    }
+
+    @Autowired
     WebMoveSearch(@Value("${eventalpha.ask.api-key:}") String apiKey,
                   @Value("${eventalpha.ask.model:claude-haiku-5-5}") String model,
-                  StringRedisTemplate redis) {
+                  StringRedisTemplate redis, WebArticleArchive archive) {
         this.model = model;
         this.redis = redis;
+        this.archive = archive;
         this.client = apiKey.isBlank() ? null
                 : AnthropicOkHttpClient.builder().apiKey(apiKey).timeout(Duration.ofSeconds(45)).maxRetries(1).build();
     }
@@ -193,6 +201,8 @@ public class WebMoveSearch {
                         answer.sources().stream().map(s -> details.getOrDefault(s.url(), s)).toList(),
                         true, answer.publishedAt(), answer.comparison(), answer.articles());
             }
+            if (archive != null) archive.save(windowKey, move, model,
+                    answer.answer() == null ? "search_no_answer" : "search_cited", answer.articles(), answer);
             cachePut(key, encode(answer));
         }
         return answer;
@@ -203,7 +213,7 @@ public class WebMoveSearch {
     }
 
     void rememberArticles(String ticker, WebAnswer answer, Instant start, Instant end) {
-        if (answer.articles().isEmpty()) return;
+        if (answer.answer() == null || answer.articles().isEmpty()) return;
         String key = articleKey(ticker);
         try {
             var index = redis.opsForZSet();
@@ -229,13 +239,16 @@ public class WebMoveSearch {
         if (articles.isEmpty()) return Optional.empty();
         var candidates = articles.stream().map(article -> new CitedArticle(articleDetailsFor(ticker, article),
                 article.publishedAt(), article.excerpt())).toList();
-        var answer = reviewArticles(move, candidates).answer().map(reviewed -> {
+        var review = reviewArticles(move, candidates);
+        var answer = review.answer().map(reviewed -> {
             var source = reviewed.sources().getFirst();
             var article = candidates.stream().filter(candidate -> candidate.source().url().equals(source.url()))
                     .findFirst().orElseThrow();
             var details = articleDetailsFor(ticker, new CitedArticle(source, article.publishedAt(), article.excerpt()));
             return new WebAnswer(reviewed.answer(), List.of(details), true, reviewed.publishedAt(), reviewed.comparison());
         });
+        if (archive != null) archive.save(windowKey, move, model,
+                "review_" + review.status().name().toLowerCase(Locale.ROOT), candidates, answer.orElse(null));
         answer.ifPresent(a -> cachePut(cacheKey(windowKey, move), encode(a)));
         return answer;
     }
@@ -399,16 +412,10 @@ public class WebMoveSearch {
                 });
             }
         }
-        if (text.isEmpty() || NONE_PREFIX.matcher(text).find() || sources.isEmpty()) {
-            return WebAnswer.none(true);
-        }
+        if (sources.isEmpty()) return WebAnswer.none(true);
         String[] sections = splitArticleLines(text);
         var details = articleDetails(sections[1], sources, null);
         text = readerFacing(sections[0]);
-        if (text.isEmpty()) {
-            log.info("Dropped a cited web answer that only described the search or its timestamps");
-            return WebAnswer.none(true);
-        }
         var cited = sources.values().stream().limit(MAX_SOURCES)
                 .map(source -> details.getOrDefault(source.url(), source)).toList();
         var articles = new ArrayList<CitedArticle>();
@@ -419,6 +426,12 @@ public class WebMoveSearch {
             if (!excerpt.isBlank()) {
                 articles.add(new CitedArticle(source, published, excerpt.substring(0, Math.min(excerpt.length(), 4000))));
             }
+        }
+        if (text.isEmpty()) {
+            log.info("Dropped a cited web answer that only described the search or its timestamps");
+        }
+        if (text.isEmpty() || NONE_PREFIX.matcher(text).find()) {
+            return new WebAnswer(null, List.of(), true, null, null, List.copyOf(articles));
         }
         return new WebAnswer(text.length() > 600 ? text.substring(0, 597) + "…" : text, cited,
                 true, supportedPublicationTime(timestamp, excerpts), null, List.copyOf(articles));

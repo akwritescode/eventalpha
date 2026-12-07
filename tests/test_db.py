@@ -438,3 +438,55 @@ def test_archive_repairs_an_old_default_partition_date(engine: Engine):
     assert archived["rows"] == 1
     with engine.connect() as conn:
         assert conn.scalar(text("SELECT count(*) FROM price_bars_minute_default")) == 0
+
+
+def test_web_article_archive_persists_all_jev_score_fields(engine: Engine):
+    from uuid import uuid4
+
+    from sqlalchemy import select
+
+    from eventalpha.schema import web_article_observations as archive
+    from eventalpha.web_article_archive import store_jev_scores
+
+    now = datetime.now(UTC)
+    with engine.connect() as conn, conn.begin() as transaction:
+        row_id = conn.scalar(
+            archive.insert()
+            .values(
+                batch_id=uuid4(),
+                candidate_number=1,
+                ticker="CBRS",
+                source_url="https://example.com/report",
+                title="Demand report",
+                excerpt="Demand slowed.",
+                window_start=now - timedelta(hours=1),
+                window_end=now,
+                move_prompt="Explain the move.",
+                claude_model="test-claude",
+                claude_sentiment="neutral",
+                review_status="search_cited",
+                selected=True,
+            )
+            .returning(archive.c.id)
+        )
+        scores = {"bullish": 0.05, "bearish": 0.9, "neutral": 0.05}
+        store_jev_scores(
+            conn,
+            [
+                {
+                    "row_id": row_id,
+                    "jev_sentiment": "bearish",
+                    "jev_scores": scores,
+                    "jev_model": "typesafe:test-jev",
+                    "jev_questions_version": "v1",
+                }
+            ],
+        )
+        row = conn.execute(select(archive).where(archive.c.id == row_id)).one()
+        assert row.jev_sentiment == "bearish"
+        assert row.jev_scores == scores
+        assert row.jev_model == "typesafe:test-jev"
+        assert row.jev_questions_version == "v1"
+        assert row.jev_scored_at is not None
+        assert row.claude_sentiment == "neutral"
+        transaction.rollback()

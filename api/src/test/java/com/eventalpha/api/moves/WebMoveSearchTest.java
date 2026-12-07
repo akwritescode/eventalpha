@@ -14,6 +14,15 @@ import org.junit.jupiter.api.Test;
 class WebMoveSearchTest {
 
     @Test
+    void archivesCitedExcerptsEvenWhenTheSearchReturnsNoCause() {
+        var result = WebMoveSearch.parse(List.of(cited("NONE", "https://example.com/recap", "Price recap")));
+        assertThat(result.answer()).isNull();
+        assertThat(result.sources()).isEmpty();
+        assertThat(result.articles()).extracting(article -> article.source().url())
+                .containsExactly("https://example.com/recap");
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void cachesArticleDetailsForSevenDaysAndKeysThemByTickerAndExcerpt() {
         var redis = org.mockito.Mockito.mock(org.springframework.data.redis.core.StringRedisTemplate.class);

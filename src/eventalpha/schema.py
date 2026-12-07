@@ -20,8 +20,9 @@ from sqlalchemy import (
     Time,
     UniqueConstraint,
     func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 
 metadata = MetaData()
 
@@ -385,4 +386,42 @@ signals = Table(
     Column("payload", JSONB, nullable=False),  # drivers, ranked tickers, macro block
     Column("inputs_as_of", JSONB, nullable=False),  # freshness of every input it used
     Column("message", Text),  # the Telegram text as sent (shown in the web UI's channel preview)
+)
+
+
+web_article_observations = Table(
+    "web_article_observations",
+    metadata,
+    Column("id", BigInteger, primary_key=True),
+    Column("batch_id", UUID, nullable=False),
+    Column("candidate_number", Integer, nullable=False),
+    Column("ticker", Text, nullable=False),
+    Column("source_url", Text, nullable=False),
+    Column("title", Text, nullable=False),
+    Column("excerpt", Text, nullable=False),
+    Column("published_at", DateTime(timezone=True)),
+    Column("observed_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+    Column("window_start", DateTime(timezone=True), nullable=False),
+    Column("window_end", DateTime(timezone=True), nullable=False),
+    Column("move_prompt", Text, nullable=False),
+    Column("claude_model", Text, nullable=False),
+    Column("claude_summary", Text),
+    Column("claude_sentiment", Text),
+    Column("claude_answer", Text),
+    Column("review_status", Text, nullable=False),
+    Column("selected", Boolean, nullable=False),
+    Column("jev_sentiment", Text),
+    Column("jev_scores", JSONB),
+    Column("jev_model", Text),
+    Column("jev_questions_version", Text),
+    Column("jev_scored_at", DateTime(timezone=True)),
+    Column("jev_attempts", Integer, nullable=False, server_default=text("0")),
+    Index("ix_web_article_observations_ticker_observed", "ticker", "observed_at"),
+    Index("ix_web_article_observations_observed", "observed_at"),
+    Index(
+        "ix_web_article_observations_pending_jev",
+        "jev_attempts",
+        "id",
+        postgresql_where=text("jev_scored_at IS NULL AND jev_attempts < 3"),
+    ),
 )
