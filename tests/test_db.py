@@ -490,3 +490,68 @@ def test_web_article_archive_persists_all_jev_score_fields(engine: Engine):
         assert row.jev_scored_at is not None
         assert row.claude_sentiment == "neutral"
         transaction.rollback()
+
+
+def sec_filing(n: int, tickers: list[str], published: datetime, form: str = "8-K") -> Article:
+    return Article(
+        source="sec_edgar",
+        source_id=f"0000000000-26-{n:06d}",
+        form_type=form,
+        url=f"https://www.sec.gov/{n}",
+        title=f"Filing {n}",
+        body="The company announced a material agreement.",
+        published_at=published,
+        tickers=tickers,
+    )
+
+
+def test_only_filings_about_price_tracked_tickers_are_summarized(engine: Engine):
+    from eventalpha.sec.summary import pending_filings
+
+    now = datetime.now(UTC)
+    db.upsert_articles(
+        engine,
+        [
+            sec_filing(1, ["AAPL"], now - timedelta(hours=1)),
+            sec_filing(2, ["NEWCO"], now - timedelta(hours=1)),
+            sec_filing(3, ["NEWCO", "MSFT"], now - timedelta(hours=2)),  # names a tracked ticker too
+            sec_filing(4, ["AAPL"], now - timedelta(days=40)),  # outside the lookback
+        ],
+    )
+    with engine.connect() as conn:
+        pending = pending_filings(conn, "test-model", {"AAPL", "MSFT"}, now - timedelta(days=30))
+    assert [row.title for row in pending] == ["Filing 1", "Filing 3"]
+
+
+def test_untracked_filers_are_listed_largest_first_without_tracked_co_filers(engine: Engine):
+    from eventalpha.sec.untracked import UntrackedFiler, untracked_filers
+
+    now = datetime.now(UTC)
+    db.upsert_articles(
+        engine,
+        [
+            sec_filing(1, ["AAPL"], now - timedelta(hours=1)),
+            sec_filing(2, ["SMALL"], now - timedelta(hours=1), form="S-1"),
+            sec_filing(3, ["SMALL"], now - timedelta(hours=2), form="8-K"),
+            sec_filing(4, ["BIGCO"], now - timedelta(hours=3), form="10-Q"),
+            sec_filing(5, ["NEWCO", "MSFT"], now - timedelta(hours=1)),  # about a tracked ticker: skipped
+            sec_filing(6, ["OLDCO"], now - timedelta(days=40)),  # outside the lookback
+        ],
+    )
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO ticker_universe (ticker, cik, name, size_rank) VALUES "
+                "('BIGCO', '1', 'Big Co', 50), ('SMALL', '2', 'Small Inc', 9000)"
+            )
+        )
+    try:
+        with engine.connect() as conn:
+            filers = untracked_filers(conn, {"AAPL", "MSFT"}, now - timedelta(days=30))
+        assert filers == [
+            UntrackedFiler("BIGCO", "Big Co", 1, ("10-Q",)),
+            UntrackedFiler("SMALL", "Small Inc", 2, ("8-K", "S-1")),
+        ]
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM ticker_universe WHERE ticker IN ('BIGCO', 'SMALL')"))

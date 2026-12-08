@@ -13,13 +13,18 @@ BENCHMARKS = {"SPY", "QQQ", "SMH", "DIA"}
 SECTOR_ETFS = {"XLC", "XLY", "XLP", "XLE", "XLF", "XLV", "XLI", "XLB", "XLRE", "XLK", "XLU", "SMH", "IGV"}
 
 
-def collection_symbols(engine: Engine, snapshot: Path) -> list[str]:
-    """Mirror the reviewed snapshot into `index_members` and add configured price symbols."""
-    members = load_snapshot(snapshot)
+def price_symbols(snapshot: Path) -> list[str]:
+    """Every symbol with minute prices: index members, benchmark and sector ETFs, and the extra
+    symbols in config/extra_price_symbols.txt (new listings added by hand)."""
     try:
         extra_lines = snapshot.with_name("extra_price_symbols.txt").read_text(encoding="utf-8").splitlines()
     except FileNotFoundError:
         extra_lines = []
     extra_symbols = {symbol.strip().upper() for line in extra_lines if (symbol := line.partition("#")[0]).strip()}
-    sync_members(engine, members)
-    return sorted(set(members.all_symbols()) | BENCHMARKS | SECTOR_ETFS | extra_symbols)
+    return sorted(set(load_snapshot(snapshot).all_symbols()) | BENCHMARKS | SECTOR_ETFS | extra_symbols)
+
+
+def collection_symbols(engine: Engine, snapshot: Path) -> list[str]:
+    """Mirror the reviewed snapshot into `index_members` and return price_symbols()."""
+    sync_members(engine, load_snapshot(snapshot))
+    return price_symbols(snapshot)
