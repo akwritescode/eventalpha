@@ -144,6 +144,6 @@ class MovePresentationTest {
 
     private static Evidence evidence(String id, Instant at, String timing, String status) {
         return new Evidence(id, "fixture", id, "https://example.com/" + id, at, at, timing, status,
-                null, null, null, null, null);
+                null, null, null, null, null, false);
     }
 }

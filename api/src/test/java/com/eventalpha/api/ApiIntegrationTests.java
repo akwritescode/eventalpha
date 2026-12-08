@@ -76,6 +76,22 @@ class ApiIntegrationTests {
         WebArticleArchiveFixture.verify(jdbcTemplate);
     }
 
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void showsSummarizedMaterialFilingAsPossibleCatalystWithinTheWindow() throws Exception {
+        jdbc.sql("""
+                INSERT INTO sec_filing_summaries (article_id, content_hash, model, summary, material_disclosure)
+                VALUES (2, 'h2', 'test-haiku', 'AAON withdrew its annual guidance.', true)
+                """).update();
+        var now = java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
+        mvc.perform(get("/api/v1/tickers/AAON/move-explanation")
+                        .param("start", now.minus(Duration.ofHours(3)).toString())
+                        .param("end", now.toString()).param("resolve", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.presentation.timeline[0].summary").value("AAON withdrew its annual guidance."))
+                .andExpect(jsonPath("$.data.presentation.timeline[0].possibleCatalyst").value(true));
+    }
+
     @LocalServerPort
     int port;
 

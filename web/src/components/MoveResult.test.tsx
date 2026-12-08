@@ -157,6 +157,22 @@ it('shows no sentiment pill and no AI tooltip when the details are missing', () 
   expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
 });
 
+it('shows a possible SEC catalyst alongside a different web explanation', () => {
+  const filing = {
+    ...base.timeline[0],
+    summary: 'The companies ended merger talks after failing to agree on terms.',
+    possibleCatalyst: true,
+  };
+  render(<MoveResult result={{ ...base, timeline: [filing] }} web={{ status: 'done', answer: {
+    answer: 'Reports linked the drop to weaker deliveries.',
+    available: true,
+    sources: [],
+  } }} />);
+  expect(screen.getByText('Possible catalyst')).toBeVisible();
+  expect(screen.getByText(filing.summary)).toBeVisible();
+  expect(screen.getByText('Reports linked the drop to weaker deliveries.')).toBeVisible();
+});
+
 it('renders web citations only for HTTP and HTTPS URLs', () => {
   render(<MoveResult result={base} web={{ status: 'done', answer: {
     answer: 'Attributed news coverage.', available: true,
