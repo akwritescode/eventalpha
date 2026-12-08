@@ -1,5 +1,5 @@
 """
-### RSS press releases and macro feeds, hourly
+### RSS press releases and macro feeds, every 15 minutes
 
 `load feeds ─► ingest_feed[feed] (one mapped task per feed) ─► publish`
 
@@ -29,7 +29,7 @@ from eventalpha_common import ARTICLES, DEFAULT_ARGS, START_DATE, company_matche
     tags=["ingest", "rss"],
     doc_md=__doc__,
 )
-def rss_news_hourly():
+def rss_news_quarter_hourly():
     @task
     def load_feed_list() -> list[dict]:
         from dataclasses import asdict
@@ -83,4 +83,4 @@ def rss_news_hourly():
     ingest_feed.expand(feed=load_feed_list()) >> publish()
 
 
-rss_news_hourly()
+rss_news_quarter_hourly()
