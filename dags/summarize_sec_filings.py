@@ -1,7 +1,7 @@
 """Summarize recent SEC filings with Claude Haiku for the feed and move timelines.
 
 Only filings about a ticker we track prices for are summarized: index members, benchmark and
-sector ETFs, and config/extra_price_symbols.txt, the same list the minute-bar DAG collects.
+sector ETFs, and config/extra_price_symbols.txt, the collector's 15-minute universe.
 Filings by anyone else are skipped, and once a day an ops-chat digest lists those untracked filers
 so an admin can decide whether to add them to config/extra_price_symbols.txt.
 
@@ -106,14 +106,14 @@ def summarize_sec_filings():
 
     @task(execution_timeout=timedelta(minutes=5))
     def report_untracked() -> int:
-        """Daily ops digest of SEC filers we don't track prices for (and so don't summarize)."""
+        """Daily ops digest of SEC filers outside all price collection schedules."""
         import logging
         import os
 
         import redis
 
         from eventalpha.alerts import send_telegram
-        from eventalpha.marketdata.universe import price_symbols
+        from eventalpha.marketdata.universe import tracked_price_symbols
         from eventalpha.sec.untracked import claim_digest, format_digest, release_digest, untracked_filers
 
         config = settings()
@@ -121,7 +121,7 @@ def summarize_sec_filings():
             logging.getLogger(__name__).info("untracked SEC filer digest skipped: REDIS_URL unset")
             return 0
         with engine().connect() as conn:
-            filers = untracked_filers(conn, price_symbols(index_members_path()), _since())
+            filers = untracked_filers(conn, tracked_price_symbols(index_members_path()), _since())
         with redis.Redis.from_url(config.redis_url, decode_responses=True) as r:
             reported, remaining = claim_digest(r, filers)
             if not reported:

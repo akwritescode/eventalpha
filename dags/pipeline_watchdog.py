@@ -21,7 +21,7 @@ import os
 from datetime import date
 
 from airflow.sdk import dag, task
-from eventalpha_common import DEFAULT_ARGS, START_DATE, index_members, settings, universe
+from eventalpha_common import DEFAULT_ARGS, START_DATE, index_members, index_members_path, settings, universe
 
 # DAGs paused on purpose, never reported. Empty: every DAG in this repo should be running.
 IGNORE: tuple[str, ...] = ()
@@ -44,6 +44,7 @@ def pipeline_watchdog():
 
         from eventalpha import watchdog
         from eventalpha.alerts import send_telegram
+        from eventalpha.marketdata.iwm import holdings_issue
 
         # Task code has no metadata-DB access in Airflow 3 (the CLI fails inside a task),
         # so ask the API server. Locally every user is admin; with a login, use the admin password.
@@ -58,13 +59,16 @@ def pipeline_watchdog():
 
         paused = watchdog.paused_dags(dags, ignore=IGNORE)
         broken = watchdog.broken_files(errors.get("import_errors", []))
+        today = date.today()
         stale = watchdog.stale_references(
             {
                 "config/index_members.json": index_members().as_of.date(),
                 "config/spx_universe.yaml": date.fromisoformat(universe().as_of),
             },
-            date.today(),
+            today,
         )
+        if iwm_issue := holdings_issue(index_members_path(), today):
+            stale.append(iwm_issue)
 
         if settings().redis_url:  # report each problem once per 12 h
             import redis

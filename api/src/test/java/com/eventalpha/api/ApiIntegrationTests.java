@@ -78,6 +78,42 @@ class ApiIntegrationTests {
 
     @Test
     @org.springframework.transaction.annotation.Transactional
+    void usesIwmOnlyForSmallCapMembersWithoutASectorBenchmark() throws Exception {
+        jdbc.sql("""
+                INSERT INTO index_membership_history (index_name, observed_at, symbols)
+                VALUES ('iwm', '2025-04-15T13:00:00Z', '{AAON,TSLA}'),
+                       ('sp500', '2025-04-15T13:00:00Z', '{TSLA}'),
+                       ('nasdaq100', '2025-04-15T13:00:00Z', '{TSLA}')
+                """).update();
+        String start = "2025-04-15T14:00:00Z";
+        String end = "2025-04-15T15:00:00Z";
+        mvc.perform(get("/api/v1/tickers/AAON/move-explanation").param("start", start).param("end", end))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.benchmarks", org.hamcrest.Matchers.contains("SPY", "IWM")));
+        mvc.perform(get("/api/v1/tickers/TSLA/move-explanation").param("start", start).param("end", end))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.benchmarks", org.hamcrest.Matchers.contains("SPY", "XLY")));
+        mvc.perform(get("/api/v1/tickers/AAON/move-explanation")
+                        .param("start", "2025-04-14T14:00:00Z").param("end", "2025-04-14T15:00:00Z")
+                        .param("asOf", "2025-04-14T15:00:00Z").param("resolve", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.benchmarks", org.hamcrest.Matchers.contains("SPY")));
+        jdbc.sql("""
+                INSERT INTO index_membership_history (index_name, observed_at, symbols)
+                VALUES ('iwm', '2025-04-16T13:00:00Z', '{OTHER}'),
+                       ('nasdaq100', '2025-04-16T13:00:00Z', '{AAON,TSLA}')
+                """).update();
+        mvc.perform(get("/api/v1/tickers/AAON/move-explanation").param("start", start)
+                        .param("end", end).param("asOf", end).param("resolve", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.benchmarks", org.hamcrest.Matchers.contains("SPY", "IWM")));
+        mvc.perform(get("/api/v1/tickers/AAON/move-explanation").param("start", start).param("end", end))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.benchmarks", org.hamcrest.Matchers.contains("SPY")));
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
     void showsSummarizedMaterialFilingAsPossibleCatalystWithinTheWindow() throws Exception {
         jdbc.sql("""
                 INSERT INTO sec_filing_summaries (article_id, content_hash, model, summary, material_disclosure)

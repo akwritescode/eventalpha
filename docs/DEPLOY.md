@@ -92,6 +92,20 @@ this release, stop the scheduler and run
 `docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm --entrypoint bash warehouse-migrate -c 'cd /opt/airflow/project && alembic downgrade b6a729ce18f0'`
 with the index-membership release still selected, then deploy the earlier image.
 
+## Refresh IWM holdings
+
+Run `make refresh-iwm` weekly and after a Russell 2000 rebalance. Review the
+`config/iwm_holdings.json` diff and include it in the next deployment. The candle
+collector reads this bundled snapshot. The pipeline watchdog alerts the ops chat
+if the file is missing, invalid, or the publisher's holdings date is over 10 days old.
+Each deployment keeps previous membership snapshots for replay benchmark selection.
+
+Before deploying the expanded collection universe, check available warehouse disk space.
+On the first market day, check `market_move_bars` run durations against its 15-minute
+schedule and look for Tradier rate-limit errors. Rotating tickers can have up to roughly
+two hours of collection lag during market hours. Short windows can show incomplete
+or unavailable prices until the ticker's group runs.
+
 ## Restore a backup
 
 ```bash

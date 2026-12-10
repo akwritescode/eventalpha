@@ -7,8 +7,9 @@ from pathlib import Path
 from sqlalchemy import Engine
 
 from eventalpha.index_members import load_snapshot, sync_members
+from eventalpha.marketdata.iwm import load_holdings
 
-BENCHMARKS = {"SPY", "QQQ", "SMH", "DIA"}
+BENCHMARKS = {"SPY", "QQQ", "SMH", "DIA", "IWM"}
 # Keep aligned with the sector ETFs in the move-explanation API.
 SECTOR_ETFS = {"XLC", "XLY", "XLP", "XLE", "XLF", "XLV", "XLI", "XLB", "XLRE", "XLK", "XLU", "SMH", "IGV"}
 
@@ -24,7 +25,18 @@ def price_symbols(snapshot: Path) -> list[str]:
     return sorted(set(load_snapshot(snapshot).all_symbols()) | BENCHMARKS | SECTOR_ETFS | extra_symbols)
 
 
-def collection_symbols(engine: Engine, snapshot: Path) -> list[str]:
-    """Mirror the reviewed snapshot into `index_members` and return price_symbols()."""
-    sync_members(engine, load_snapshot(snapshot))
-    return price_symbols(snapshot)
+def tracked_price_symbols(snapshot: Path) -> list[str]:
+    """All price-tracked symbols, including those collected on a rotating schedule."""
+    iwm = load_holdings(snapshot)
+    return sorted(set(price_symbols(snapshot)) | (set(iwm.all_symbols()) if iwm is not None else set()))
+
+
+def collection_symbols(
+    engine: Engine, snapshot: Path, *, slot: int | None = None, include_base: bool = True
+) -> list[str]:
+    """Mirror membership and rotate small-cap-only tickers across eight quarter-hour slots."""
+    iwm = load_holdings(snapshot)
+    sync_members(engine, load_snapshot(snapshot), iwm=iwm)
+    base = price_symbols(snapshot)
+    extra = sorted(set(iwm.all_symbols()) - set(base)) if iwm is not None else []
+    return sorted((base if include_base else []) + (extra if slot is None else extra[slot % 8 :: 8]))

@@ -16,7 +16,7 @@ from datetime import date
 from typing import Any
 
 REPEAT_HOURS = 12
-STALE_REPEAT_HOURS = 7 * 24  # a quarterly refresh is due, not an outage: remind weekly
+STALE_REPEAT_HOURS = 7 * 24  # remind weekly about reference-data refreshes
 # Index membership changes at the quarterly rebalances (March, June, September, December), so
 # reviewed reference files older than a quarter plus a little slack are due for a refresh.
 MAX_REFERENCE_AGE_DAYS = 100
@@ -80,6 +80,6 @@ def format_alert(paused: Sequence[str], broken: Sequence[str], stale: Sequence[s
         lines.append("Failing to load (DAG missing from Airflow):")
         lines += [f"• <code>{html.escape(f)}</code>" for f in broken]
     if stale:
-        lines.append("Reference data due for its quarterly refresh (see scripts/refresh_*.py):")
+        lines.append("Reference data needs attention (see scripts/refresh_*.py):")
         lines += [f"• {html.escape(f)}" for f in stale]
     return "\n".join(lines)

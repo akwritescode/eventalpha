@@ -5,11 +5,11 @@ from __future__ import annotations
 from datetime import timedelta
 
 from airflow.sdk import dag, task
-from eventalpha_common import DEFAULT_ARGS, START_DATE, chunk, engine, index_members_path, market_data, settings
+from eventalpha_common import DEFAULT_ARGS, NY, START_DATE, chunk, engine, index_members_path, market_data, settings
 
 
 @dag(
-    schedule="*/15 9-16 * * 1-5",
+    schedule="*/15 9-17 * * 1-5",
     start_date=START_DATE,
     catchup=False,
     max_active_runs=1,
@@ -19,7 +19,7 @@ from eventalpha_common import DEFAULT_ARGS, START_DATE, chunk, engine, index_mem
 )
 def market_move_bars():
     @task
-    def plan() -> list[list[str]]:
+    def plan(data_interval_end=None) -> list[list[str]]:
         from datetime import UTC, datetime
 
         from eventalpha.marketdata.storage import ensure_partitions
@@ -29,7 +29,14 @@ def market_move_bars():
             return []
         now = datetime.now(UTC)
         db = engine()
-        symbols = collection_symbols(db, index_members_path())
+        scheduled = data_interval_end or now
+        # The four 5 p.m. runs complete the eight-slot closing pass without re-fetching the core universe.
+        symbols = collection_symbols(
+            db,
+            index_members_path(),
+            slot=int(scheduled.timestamp()) // 900,
+            include_base=scheduled.astimezone(NY).hour < 17,
+        )
         ensure_partitions(db, now.date() - timedelta(days=8), now.date() + timedelta(days=7))
         return chunk(symbols, 25)
 

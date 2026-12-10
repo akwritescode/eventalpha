@@ -21,7 +21,7 @@ from pathlib import Path
 from sqlalchemy import Engine, delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 
-from eventalpha.schema import index_members
+from eventalpha.schema import index_members, index_membership_history
 
 # Accepted list sizes. Share classes count separately (GOOGL and GOOG), so the S&P 500 lists
 # roughly 503 symbols and the Nasdaq-100 roughly 101. A size outside these bounds means the source
@@ -74,22 +74,40 @@ def load_snapshot(path: Path) -> Snapshot:
     )
 
 
-def sync_members(engine: Engine, snapshot: Snapshot) -> bool:
+def sync_members(engine: Engine, snapshot: Snapshot, *, iwm: Snapshot | None = None) -> bool:
     """Mirror the snapshot into `index_members` so SQL (API, alerts) can join on membership.
     Rewrites only when the snapshot changed; returns whether it did."""
     rows = [
-        {"index_name": name, "symbol": symbol, "fetched_at": snapshot.as_of}
-        for name, symbols in snapshot.members.items()
+        {"index_name": name, "symbol": symbol, "fetched_at": current.as_of}
+        for current in (snapshot, iwm)
+        if current is not None
+        for name, symbols in current.members.items()
         for symbol in symbols
     ]
+    expected = {
+        name: (current.as_of, current.as_of, len(symbols))
+        for current in (snapshot, iwm)
+        if current is not None
+        for name, symbols in current.members.items()
+    }
     with engine.begin() as conn:
         conn.execute(text(f"SELECT pg_advisory_xact_lock({SYNC_LOCK})"))
+        history = [
+            {"index_name": name, "observed_at": current.as_of, "symbols": list(symbols)}
+            for current in (snapshot, iwm)
+            if current is not None
+            for name, symbols in current.members.items()
+        ]
+        conn.execute(insert(index_membership_history).on_conflict_do_nothing(), history)
         stored = conn.execute(
             select(
-                func.min(index_members.c.fetched_at), func.max(index_members.c.fetched_at), func.count()
-            ).select_from(index_members)
-        ).one()
-        if tuple(stored) == (snapshot.as_of, snapshot.as_of, len(rows)):
+                index_members.c.index_name,
+                func.min(index_members.c.fetched_at),
+                func.max(index_members.c.fetched_at),
+                func.count(),
+            ).group_by(index_members.c.index_name)
+        )
+        if {name: (first, last, count) for name, first, last, count in stored} == expected:
             return False
         conn.execute(delete(index_members))
         conn.execute(insert(index_members), rows)

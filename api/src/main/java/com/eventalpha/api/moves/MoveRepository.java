@@ -250,8 +250,8 @@ class MoveRepository {
 
     ApiResponse<Explanation> explain(String ticker, Instant start, Instant end, Instant cutoff, boolean includeEarlier) {
         Instant floor = lookbackFloor(start);
-        var benchmarks = MoveBenchmarks.forTicker(ticker);
-        var prices = priceMoves(ticker, start, end, cutoff);
+        var benchmarks = benchmarks(ticker, cutoff);
+        var prices = priceMoves(ticker, start, end, cutoff, benchmarks);
         var moves = prices.stream().map(PriceRow::move).toList();
         var tickerMove = moves.stream().filter(move -> move.symbol().equals(ticker)).findFirst().orElse(null);
         var windowOpen = tickerMove == null ? null : new PriceClose(tickerMove.measuredStart(), tickerMove.startPrice());
@@ -469,7 +469,7 @@ class MoveRepository {
         // after the event can supply the ending price, even for a publication between minutes.
         var start = anchor.truncatedTo(ChronoUnit.MINUTES);
         var completedThrough = end.truncatedTo(ChronoUnit.MINUTES);
-        var benchmarks = MoveBenchmarks.forTicker(ticker);
+        var benchmarks = benchmarks(ticker, cutoff);
         var symbols = Stream.concat(Stream.of(ticker), benchmarks.stream()).distinct().toList();
         var moves = start.isBefore(completedThrough) && !end.isAfter(cutoff)
                 ? queryPrices(symbols, start, completedThrough, cutoff).stream().map(PriceRow::move).toList()
@@ -647,9 +647,27 @@ class MoveRepository {
         return new SectorMovers(gainers, decliners);
     }
 
-    private List<PriceRow> priceMoves(String ticker, Instant start, Instant end, Instant cutoff) {
+    private List<String> benchmarks(String ticker, Instant cutoff) {
+        var defaults = MoveBenchmarks.forTicker(ticker);
+        if (defaults.size() > 1 || ticker.equals("IWM")) return defaults;
+        boolean useIwm = jdbc.sql("""
+                WITH known AS (
+                    SELECT DISTINCT ON (index_name) index_name, symbols
+                    FROM index_membership_history
+                    WHERE index_name IN ('iwm', 'sp500', 'nasdaq100') AND observed_at <= :cutoff
+                    ORDER BY index_name, observed_at DESC
+                )
+                SELECT count(*) = 3
+                   AND COALESCE(bool_or(index_name = 'iwm' AND :symbol = ANY(symbols)), false)
+                   AND NOT COALESCE(bool_or(index_name IN ('sp500', 'nasdaq100') AND :symbol = ANY(symbols)), false)
+                FROM known
+                """).param("symbol", ticker.replace('.', '-')).param("cutoff", Timestamp.from(cutoff))
+                .query(Boolean.class).single();
+        return useIwm ? List.of("SPY", "IWM") : defaults;
+    }
+
+    private List<PriceRow> priceMoves(String ticker, Instant start, Instant end, Instant cutoff, List<String> benchmarks) {
         if (!completeWindow(start, end, cutoff)) return List.of();
-        var benchmarks = MoveBenchmarks.forTicker(ticker);
         var sectors = INDEX_ETFS.contains(ticker) ? SECTOR_ETFS.keySet().stream() : Stream.<String>empty();
         var symbols = Stream.concat(Stream.of(ticker), Stream.concat(benchmarks.stream(), sectors))
                 .distinct().toList();

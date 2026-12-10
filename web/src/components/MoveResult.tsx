@@ -140,7 +140,8 @@ function Returns({ result, context }: { result: Explanation; context: MoveContex
               title={move?.measuredEnd ? `${stamp(move.measuredStart!)} to ${stamp(move.measuredEnd)}. Observed ${stamp(move.dataAsOf!)}.` : undefined}
               sx={{ p: 1.25, borderRadius: 2, bgcolor: alpha(color, symbol === result.ticker ? 0.12 : 0.06), border: `1px solid ${alpha(color, 0.2)}` }}>
               <Typography variant="caption" sx={{ color: T.fgSecondary, fontFamily: MONO }}>
-                {symbol}{symbol === result.ticker ? '' : symbol === 'SPY' ? ' · market' : symbol === 'SMH' ? ' · chips' : ' · sector'}
+                {symbol}{symbol === result.ticker ? '' : symbol === 'SPY' ? ' · market'
+                  : symbol === 'IWM' ? ' · small caps' : symbol === 'SMH' ? ' · chips' : ' · sector'}
               </Typography>
               <Stack direction="row" alignItems="center" sx={{ color, fontFamily: MONO, fontWeight: 600, fontSize: '1.1rem' }}>
                 {value !== undefined && value > 0 && <ArrowDropUpRounded sx={{ ml: -0.75 }} />}

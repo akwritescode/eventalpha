@@ -95,4 +95,4 @@ def test_reference_files_older_than_a_quarter_are_flagged_with_their_date():
     )
     assert stale == ["config/spx_universe.yaml (as of 2026-08-01, 110 days)"]
     text = watchdog.format_alert([], [], stale)
-    assert "quarterly refresh" in text and "spx_universe.yaml" in text
+    assert "Reference data needs attention" in text and "spx_universe.yaml" in text

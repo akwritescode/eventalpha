@@ -337,9 +337,10 @@ def test_collection_universe_uses_reviewed_snapshot_without_network(engine: Engi
 
     from eventalpha.index_members import load_snapshot
     from eventalpha.marketdata import universe
+    from eventalpha.marketdata.iwm import load_holdings
 
     snapshot = Path("config/index_members.json")
-    members = load_snapshot(snapshot).members
+    members = load_snapshot(snapshot).members | load_holdings(snapshot).members
 
     def unexpected_request(*args, **kwargs):
         raise AssertionError("Constituent collection must not make HTTP requests")
@@ -352,11 +353,26 @@ def test_collection_universe_uses_reviewed_snapshot_without_network(engine: Engi
             line.partition("#")[0].strip()
             for line in snapshot.with_name("extra_price_symbols.txt").read_text().splitlines()
         } - {""}
-        assert {"CBRS", "ANT"} <= configured
+        assert {"CBRS", "ANT", "FIVE"} <= configured
         assert symbols == sorted(
             set().union(*members.values()) | universe.BENCHMARKS | universe.SECTOR_ETFS | configured
         )
-        assert {"AMD", "MU", "BRK-B", "PANW"} <= set(symbols)
+        assert symbols == universe.tracked_price_symbols(snapshot)
+        assert {"AMD", "MU", "BRK-B", "PANW", "IWM"} <= set(symbols)
+        base = set(universe.price_symbols(snapshot))
+        rotated = [set(universe.collection_symbols(engine, snapshot, slot=slot)) - base for slot in range(8)]
+        assert set().union(*rotated) == set(symbols) - base
+        assert sum(map(len, rotated)) == len(set(symbols) - base)
+        # Closing runs cover 4:00–5:45 p.m. ET. Only IWM groups run in the final hour.
+        close = datetime(2026, 12, 10, 21, tzinfo=UTC)
+        closing_groups = []
+        for quarter_hour in range(8):
+            slot = int((close + timedelta(minutes=15 * quarter_hour)).timestamp()) // 900
+            closing = set(universe.collection_symbols(engine, snapshot, slot=slot, include_base=quarter_hour < 4))
+            if quarter_hour >= 4:
+                assert closing.isdisjoint(base)
+            closing_groups.append(closing - base)
+        assert set().union(*closing_groups) == set(symbols) - base
         with engine.connect() as conn:
             original_versions = conn.execute(text(query)).all()
 
@@ -365,11 +381,14 @@ def test_collection_universe_uses_reviewed_snapshot_without_network(engine: Engi
         with engine.connect() as conn:
             assert conn.execute(text(query)).all() == original_versions
             counts = dict(conn.execute(text("SELECT index_name, count(*) FROM index_members GROUP BY 1")).all())
+            versions = conn.execute(text("SELECT index_name, cardinality(symbols) FROM index_membership_history"))
+            assert dict(versions.all()) == counts
         assert counts == {name: len(symbols) for name, symbols in members.items()}
         assert counts["dow30"] == 30
     finally:
         with engine.begin() as conn:
             conn.execute(text("TRUNCATE index_members"))
+            conn.execute(text("TRUNCATE index_membership_history"))
 
 
 def test_partition_creation_moves_overlapping_default_rows(engine: Engine):

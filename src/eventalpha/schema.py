@@ -274,6 +274,14 @@ index_members = Table(
     Column("fetched_at", DateTime(timezone=True), nullable=False),
 )
 
+index_membership_history = Table(
+    "index_membership_history",
+    metadata,
+    Column("index_name", String(16), primary_key=True),
+    Column("observed_at", DateTime(timezone=True), primary_key=True),
+    Column("symbols", ARRAY(String(16)), nullable=False),
+)
+
 price_bars_minute = Table(
     "price_bars_minute",
     metadata,
