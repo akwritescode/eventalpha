@@ -458,5 +458,19 @@ CREATE TABLE web_article_observations (
 
 UPDATE alembic_version SET version_num='f19aa4bc204e' WHERE alembic_version.version_num = 'ae4c7239f5d1';
 
+-- Running upgrade f19aa4bc204e -> ab6e37bfac21
+
+CREATE TABLE sec_filing_summaries (
+            article_id BIGINT PRIMARY KEY REFERENCES articles(id) ON DELETE CASCADE,
+            content_hash VARCHAR(64) NOT NULL,
+            model TEXT NOT NULL,
+            summary TEXT,
+            material_disclosure BOOLEAN NOT NULL DEFAULT false,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            generated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+
+UPDATE alembic_version SET version_num='ab6e37bfac21' WHERE alembic_version.version_num = 'f19aa4bc204e';
+
 COMMIT;
 

@@ -5,18 +5,18 @@ from eventalpha import watchdog
 
 def test_reports_paused_dags_except_ignored():
     dags = [
-        {"dag_id": "rss_news_hourly", "is_paused": "True"},
+        {"dag_id": "rss_news_quarter_hourly", "is_paused": "True"},
         {"dag_id": "maintenance", "is_paused": True},
         {"dag_id": "classify_articles", "is_paused": "False"},
         {"dag_id": "old_experiment", "is_paused": True},
     ]
-    assert watchdog.paused_dags(dags, ignore=["old_experiment"]) == ["maintenance", "rss_news_hourly"]
+    assert watchdog.paused_dags(dags, ignore=["old_experiment"]) == ["maintenance", "rss_news_quarter_hourly"]
 
 
 def test_alert_lists_paused_and_broken_and_is_silent_when_healthy():
     assert watchdog.format_alert([], []) is None
-    text = watchdog.format_alert(["rss_news_hourly"], ["/opt/airflow/dags/x.py"])
-    assert "rss_news_hourly" in text and "x.py" in text
+    text = watchdog.format_alert(["rss_news_quarter_hourly"], ["/opt/airflow/dags/x.py"])
+    assert "rss_news_quarter_hourly" in text and "x.py" in text
 
 
 def test_each_problem_is_reported_once_until_it_clears():

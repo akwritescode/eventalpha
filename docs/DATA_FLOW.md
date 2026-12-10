@@ -27,7 +27,7 @@ flowchart LR
             HOL["sec_holdings_daily<br/>13F-HR"]
             PER["sec_periodic_daily<br/>10-K · 10-Q · XBRL"]
         end
-        R["rss_news_hourly"]
+        R["rss_news_quarter_hourly"]
         C["classify_articles<br/>asset-triggered"]
         M["maintenance"]
     end
@@ -79,7 +79,7 @@ flowchart LR
 | Form 4(/A) | `sec_insider_daily` | `sec_index_insider/…` | `insider_transactions` | `/tickers/{t}/insider-trades` |
 | 13F-HR(/A) | `sec_holdings_daily` | `sec_index_holdings/…` | `institutional_filings`, `institutional_holdings` | (planned 13F visuals) |
 | 10-K / 10-Q + XBRL | `sec_periodic_daily` | `sec_index_periodic/…` | `report_sections`, `financial_facts` | (planned) |
-| RSS feeds | `rss_news_hourly` | `rss_<feed>/dt=…/<run>.jsonl` | `articles` (+ `feed_state`) | same as articles |
+| RSS feeds | `rss_news_quarter_hourly` | `rss_<feed>/dt=…/<run>.jsonl` | `articles` (+ `feed_state`) | same as articles |
 | every SEC filing processed | all SEC DAGs | n/a | `sec_filings` (ledger) | `/status/sec` |
 
 ## 3. One SEC family run, step by step

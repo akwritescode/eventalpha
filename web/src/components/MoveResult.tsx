@@ -18,6 +18,7 @@ type Evidence = {
   causeScore?: number | null; // JEV's probability that the article explains the move
   sentiment?: 'bullish' | 'bearish' | 'neutral' | null;
   summary?: string | null;
+  possibleCatalyst?: boolean;
   originalId: string | null;
   verifiedAt: string | null;
 };
@@ -198,6 +199,10 @@ function Timeline({ items, anchor, ordered = false }: { items: Evidence[]; ancho
               {labels[item.status]}{item.causeScore != null ? ` · JEV ${item.causeScore.toFixed(2)}` : ''}
             </Typography>
             {item.status !== 'economic_release' && <ArticleSentiment sentiment={item.sentiment} />}
+            {item.possibleCatalyst && item.status !== 'explains_move' && (
+              <Pill title="A material disclosure in the window. Its effect on the move has not been verified."
+                tone={{ fg: T.amber, bg: alpha(T.amber, 0.14) }}>Possible catalyst</Pill>
+            )}
           </Stack>
           <Typography sx={{ mt: 0.25 }}>
             {!isXPost(item) && /^https?:\/\//i.test(item.url)

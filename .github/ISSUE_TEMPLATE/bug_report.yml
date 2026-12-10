@@ -16,7 +16,7 @@ body:
       description: Steps, commands, the DAG or endpoint involved.
       placeholder: |
         1. docker compose up -d
-        2. trigger rss_news_hourly
+        2. trigger rss_news_quarter_hourly
         3. ...
     validations:
       required: true

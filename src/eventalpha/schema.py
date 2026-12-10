@@ -425,3 +425,16 @@ web_article_observations = Table(
         postgresql_where=text("jev_scored_at IS NULL AND jev_attempts < 3"),
     ),
 )
+
+
+sec_filing_summaries = Table(
+    "sec_filing_summaries",
+    metadata,
+    Column("article_id", BigInteger, ForeignKey("articles.id", ondelete="CASCADE"), primary_key=True),
+    Column("content_hash", String(64), nullable=False),
+    Column("model", Text, nullable=False),
+    Column("summary", Text),
+    Column("material_disclosure", Boolean, nullable=False, server_default=text("false")),
+    Column("attempts", Integer, nullable=False, server_default=text("0")),
+    Column("generated_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
+)

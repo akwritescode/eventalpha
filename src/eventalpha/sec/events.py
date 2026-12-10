@@ -82,8 +82,8 @@ def to_article(entry: IndexEntry, sub: Submission, cik_map: dict[str, tuple[str,
     _, tickers = cik_map.get(entry.cik, ("", []))
     exhibits = sub.of_prefix("EX-99")
     main = sub.first(form)
-    # For 8-K/6-K the press release exhibit is the news; the cover document is boilerplate.
-    body_docs = exhibits or ([main] if main else [])
+    # Preserve exhibit leads for existing consumers and retain the form's own disclosures too.
+    body_docs = [*exhibits, *([main] if main else [])]
     if form == "8-K":
         items = [t for t in sub.item_titles if not t.lower().startswith("financial statements and exhibits")]
         headline = "; ".join(items) or "Current report"

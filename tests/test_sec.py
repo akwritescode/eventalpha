@@ -78,7 +78,7 @@ def test_8k_article():
     a = events.to_article(entry("8-K"), sub, {"824142": ("AAON, INC.", ["AAON"])})
     assert a.form_type == "8-K" and a.tickers == ["AAON"]
     assert a.sec_items == ["2.02", "3.03", "9.01"]
-    assert a.body == "AAON reports\nrecord\nrevenue"  # press release only, script stripped
+    assert a.body == "AAON reports\nrecord\nrevenue\n\nCover page"  # exhibit and main report, script stripped
     assert "Financial Statements" not in a.title
 
 
