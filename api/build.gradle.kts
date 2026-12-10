@@ -41,6 +41,14 @@ tasks.withType<Test> {
     useJUnitPlatform()
 }
 
+// Resolve actual production artifacts for the Docker cache layer, not just the dependency graph.
+tasks.register("resolveProductionDependencies") {
+    val productionClasspath = files(configurations.compileClasspath, configurations.runtimeClasspath)
+    doLast {
+        logger.lifecycle("Cached ${productionClasspath.files.size} production artifacts")
+    }
+}
+
 // The warehouse schema is owned by Alembic (../migrations). Tests load the DDL that Alembic
 // generates offline, so the Java read models are checked against the real schema.
 val alembicSchema = layout.projectDirectory.file("src/test/resources/db/schema.sql")
