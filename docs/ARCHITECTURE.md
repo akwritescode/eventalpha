@@ -14,7 +14,7 @@ system are in [DATA_FLOW.md](DATA_FLOW.md); requirements, scale and failure mode
            ──► sec_insider_daily   Form 4                     │
            ──► sec_holdings_daily  13F-HR                     ├──► PostgreSQL 18 warehouse
            ──► sec_periodic_daily  10-K / 10-Q + XBRL facts   │      (schema owned by Alembic)
- RSS feeds ──► rss_news_hourly                                │             │
+ RSS feeds ──► rss_news_quarter_hourly                        │             │
                                                               │             │ read-only
                asset "articles" updated ──► classify_articles │             ▼
                                    (pluggable classifier) ────┘      Spring Boot API :8081

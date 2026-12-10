@@ -73,10 +73,12 @@ class FeedRepository {
                         WITH latest AS (
                             SELECT DISTINCT ON (article_id) * FROM article_scores ORDER BY article_id, scored_at DESC)
                         SELECT a.id, a.source, a.form_type, a.title, a.summary, left(a.body, 4000) AS body, a.url,
-                               a.company, a.cik, a.tickers, a.sec_items, a.published_at,
+                               a.company, a.cik, a.tickers, a.sec_items, a.published_at, filing.summary AS filing_summary,
                                s.sentiment, s.sentiment_score, s.sentiment_confidence, s.p_bullish, s.p_bearish,
                                s.p_neutral, s.materiality, s.company_specific, s.events::text AS events
                         FROM articles a LEFT JOIN latest s ON s.article_id = a.id
+                        LEFT JOIN sec_filing_summaries filing ON filing.article_id = a.id
+                            AND filing.content_hash = a.content_hash
                         WHERE a.published_at >= :since AND %s %s
                         ORDER BY a.published_at DESC, %s DESC LIMIT :limit""".formatted(cursor, source, ITEM_ID))
                 .param("since", Timestamp.from(since)).param("before", Timestamp.from(before)).param("limit", limit)
@@ -113,7 +115,8 @@ class FeedRepository {
             facts.add(new Fact("Feed", feed));
             facts.add(new Fact("Published", etDateTime(published)));
         }
-        String summary = sec ? leadSentences(rs.getString("body")) : rs.getString("summary");
+        String summary = sec ? rs.getString("filing_summary") : rs.getString("summary");
+        if (summary == null && sec) summary = leadSentences(rs.getString("body"));
         if (summary == null && sec) {
             summary = items.isEmpty() ? null : String.join("; ", items.stream().map(c -> ITEM_NAMES.getOrDefault(c, c)).toList());
         }

@@ -49,7 +49,7 @@ Documentation:
 | `sec_insider_daily` | Form 4(/A) insider transactions | `insider_transactions` |
 | `sec_holdings_daily` | 13F-HR(/A) institutional holdings | `institutional_filings`, `institutional_holdings` |
 | `sec_periodic_daily` | 10-K / 10-Q risk factors, MD&A, XBRL headline facts | `report_sections`, `financial_facts` |
-| `rss_news_hourly` | Press-release and macro RSS feeds (`config/feeds.yaml`) | `articles` |
+| `rss_news_quarter_hourly` | Press-release and macro RSS feeds (`config/feeds.yaml`) | `articles` |
 | `classify_articles` | Runs when `articles` changes (asset-triggered) | `article_scores` + SQL quality checks |
 | `sec_ticker_universe` | SEC company tickers | `ticker_universe` |
 | `sec_current_filings` | EDGAR "latest filings" feed, every 15 min 06:00-20:00 ET | `articles` (same keys as the nightly run) |
@@ -136,7 +136,7 @@ calendar, the Cleveland Fed's inflation nowcasts, and the Tradier brokerage API.
 
 ```
  SEC EDGAR ──► sec_{events,insider,holdings,periodic}_daily ──┐      raw JSONL landing zone
- RSS feeds ──► rss_news_hourly ───────────────────────────────┤──►   data/raw/<source>/dt=YYYY-MM-DD/
+ RSS feeds ──► rss_news_quarter_hourly ───────────────────────┤──►   data/raw/<source>/dt=YYYY-MM-DD/
                                                               │
                                         asset: articles ──────┤
                                                               ▼
