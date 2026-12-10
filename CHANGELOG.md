@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.14.0](https://github.com/akwritescode/eventalpha/compare/v0.13.0...v0.14.0) (2026-12-10)
+
+
+### Features
+
+* **sec:** summarize filings with Claude and flag possible catalysts ([7d72ac1](https://github.com/akwritescode/eventalpha/commit/7d72ac1380f1840f002a7fcddab5695bc02ca1b2))
+* **sec:** summarize only price-tracked filers and report the rest ([38cb0e6](https://github.com/akwritescode/eventalpha/commit/38cb0e6ffba3741ec8098fa6d2be9465a7b1f27b))
+
 ## [0.13.0](https://github.com/akwritescode/eventalpha/compare/v0.12.0...v0.13.0) (2026-12-07)
 
 
