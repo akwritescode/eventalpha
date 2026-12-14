@@ -1,4 +1,4 @@
-FROM apache/airflow:3.4.0-python3.12
+FROM apache/airflow:3.4.1-python3.12
 
 COPY --from=ghcr.io/astral-sh/uv:0.11.29 /uv /usr/local/bin/uv
 
