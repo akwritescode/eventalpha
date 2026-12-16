@@ -21,10 +21,13 @@ USER airflow
 # --compile-bytecode: uv skips .pyc generation by default, so every Airflow process would compile
 # boto3/botocore from source on first import. Concurrent task starts then blew the 30 s DAG
 # import timeout (asset URIs trigger provider discovery, which imports the Amazon provider).
+# Only compileall may fail (a few third-party files don't compile); a failed install must fail the build.
+# PYTHONWARNINGS hides Python 3.12's invalid-escape SyntaxWarnings from the base image's Azure packages.
 COPY docker/requirements-airflow.txt /tmp/requirements-airflow.txt
-RUN uv pip install --no-cache --compile-bytecode --python "$(command -v python)" \
+RUN export PYTHONWARNINGS=ignore::SyntaxWarning \
+ && uv pip install --no-cache --compile-bytecode --python "$(command -v python)" \
       "apache-airflow==${AIRFLOW_VERSION}" -r /tmp/requirements-airflow.txt \
- && python -m compileall -q "$(python -c 'import site; print(site.getusersitepackages())')" || true
+ && { python -m compileall -q "$(python -c 'import site; print(site.getusersitepackages())')" || true; }
 
 # Code is baked in, so production runs exactly what CI tested. Local dev mounts over these paths.
 COPY --chown=airflow:root dags /opt/airflow/dags
