@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.2](https://github.com/akwritescode/eventalpha/compare/v0.14.1...v0.14.2) (2026-12-16)
+
+
+### Bug fixes
+
+* **web:** let Dependabot's Node 24 install web/ too ([#50](https://github.com/akwritescode/eventalpha/issues/50)) ([7eab8f0](https://github.com/akwritescode/eventalpha/commit/7eab8f0e97168ac84141851d180ad73dd2d681b9))
+
 ## [0.14.1](https://github.com/akwritescode/eventalpha/compare/v0.14.0...v0.14.1) (2026-12-15)
 
 
