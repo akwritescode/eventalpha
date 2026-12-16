@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.15.0](https://github.com/akwritescode/eventalpha/compare/v0.14.2...v0.15.0) (2026-12-16)
+
+
+### Features
+
+* **market:** track FIVE and rotating IWM holdings ([251f1db](https://github.com/akwritescode/eventalpha/commit/251f1db8f2da7998aac1b1a32b67b8e9e4022eaf))
+
+
+### Bug fixes
+
+* **build:** cache API jars before Docker packaging ([6919797](https://github.com/akwritescode/eventalpha/commit/69197971bd90f635b492e059a15896c1676b2d39))
+
 ## [0.14.2](https://github.com/akwritescode/eventalpha/compare/v0.14.1...v0.14.2) (2026-12-16)
 
 
