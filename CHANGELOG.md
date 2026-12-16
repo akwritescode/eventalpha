@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/akwritescode/eventalpha/compare/v0.15.0...v0.15.1) (2026-12-16)
+
+
+### Bug fixes
+
+* **docker:** fail the Airflow build when the dependency install fails ([ff4a40f](https://github.com/akwritescode/eventalpha/commit/ff4a40f464cc52512fdc1f763271d608d69ca40b))
+
 ## [0.15.0](https://github.com/akwritescode/eventalpha/compare/v0.14.2...v0.15.0) (2026-12-16)
 
 
