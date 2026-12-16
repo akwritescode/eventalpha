@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.1](https://github.com/akwritescode/eventalpha/compare/v0.14.0...v0.14.1) (2026-12-15)
+
+
+### Bug fixes
+
+* **web:** let Dependabot's newer npm pass the engines check ([#48](https://github.com/akwritescode/eventalpha/issues/48)) ([f4c3ada](https://github.com/akwritescode/eventalpha/commit/f4c3adafadf336c402b8e0b4db191d65f8d8ebd1))
+
 ## [0.14.0](https://github.com/akwritescode/eventalpha/compare/v0.13.0...v0.14.0) (2026-12-10)
 
 
