@@ -75,11 +75,13 @@ def notify_failure(context) -> None:
 
 
 # Shared by every DAG: retries with backoff, then a Telegram alert.
+# The callback must be a list: mapped tasks keep the default_args value as is, and the Task SDK
+# iterates it when the task fails, so a bare function there raised TypeError and sent nothing.
 DEFAULT_ARGS = {
     "retries": 2,
     "retry_delay": timedelta(minutes=2),
     "retry_exponential_backoff": True,
-    "on_failure_callback": notify_failure,
+    "on_failure_callback": [notify_failure],
 }
 
 

@@ -119,6 +119,12 @@ jobs:
           bag = DagBag('/opt/airflow/dags')  # examples are off via AIRFLOW__CORE__LOAD_EXAMPLES
           assert not bag.import_errors, bag.import_errors
           print(sorted(bag.dag_ids))"
+      - name: Failure callbacks fire through the Task SDK (offline)
+        run: |
+          docker run --rm --network none -v "$PWD:/work:ro" -w /work \
+            -e PYTHONPATH=/work/src:/work/dags -e SEC_USER_AGENT=ci \
+            -e AIRFLOW__CORE__LOAD_EXAMPLES=false --entrypoint python \
+            eventalpha-airflow:ci scripts/check_airflow_failure_callbacks.py
 
   images:
     # Only on main, after every check passes: publish images tagged with the commit SHA.

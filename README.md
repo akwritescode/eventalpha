@@ -96,6 +96,17 @@ requests per worker. New members receive eight calendar days of history. Subsequ
 overlap an hour to fill missed bars. Symbols such as BRK-B are requested as BRK/B from the provider
 and stored under the SEC symbol spelling. Historical first observations are retained on retries.
 
+When Tradier answers `HTTP 400 Invalid parameter, <SYMBOL>: symbol not found` for the exact
+requested symbol, that symbol is skipped (no bars are invented). The rest of the batch is still
+collected, the batch result is marked `degraded` and lists it under `unsupported`, and one ops-chat
+warning per batch names every skipped symbol. That warning is never sent to the subscriber channel.
+If the warning isn't delivered, a log line says so. No skip list is kept, so a symbol is
+retried on every run and is collected again once the provider knows it. Any other error (another
+400, 401, 429, 5xx, a parse failure or a database failure) still fails the batch after the other
+symbols are done, so Airflow retries it. The final failure alert also names any skipped symbols.
+`scripts/check_airflow_failure_callbacks.py` checks inside the Airflow image that failure alerts
+fire for both mapped and unmapped tasks (see the script for the `docker run` command).
+
 `price_bars_minute` is range-partitioned by UTC day. Its migration preserves the existing candles.
 Nightly maintenance archives complete days older than 14 full UTC days under
 `s3://<bucket>/minute_bars/dt=YYYY-MM-DD/`. Each archive is compressed JSONL with OHLCV,

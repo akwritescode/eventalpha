@@ -6,6 +6,7 @@ the broker's own session calendar, holidays and 13:00 early closes included.
 
 from __future__ import annotations
 
+import re
 import time as _time
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
@@ -15,7 +16,15 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from eventalpha.config import Settings
-from eventalpha.marketdata.base import DailyBar, EarningsEvent, MarketDataError, MinuteBar, Quote, SessionDay
+from eventalpha.marketdata.base import (
+    DailyBar,
+    EarningsEvent,
+    MarketDataError,
+    MinuteBar,
+    Quote,
+    SessionDay,
+    UnknownSymbolError,
+)
 
 BASE_URL = "https://api.tradier.com/v1"
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
@@ -49,6 +58,14 @@ def _hhmm(v: str | None) -> time | None:
 NY = ZoneInfo("America/New_York")
 
 
+def _symbol_not_found(body: str, symbol: str) -> bool:
+    """Tradier's reply for a symbol it doesn't list: 'Invalid parameter, AKE: symbol not found.'
+    (one trailing period, optional). Only the exact requested symbol counts; any other 400 stays
+    a generic error."""
+    pattern = rf"(?i:invalid parameter),\s*{re.escape(symbol)}:\s*(?i:symbol not found)\.?"
+    return re.fullmatch(pattern, body.strip()) is not None
+
+
 def _trade_date(epoch_ms: int) -> date:
     """The exchange's trading date: a 7 pm ET trade is still today in New York, though it is
     already tomorrow in UTC (the server's time zone)."""
@@ -71,7 +88,7 @@ class TradierMarketData:
         self._has_key = bool(api_key)
         self._client = httpx.Client(base_url=base_url, headers=headers, timeout=timeout, transport=transport)
 
-    def _get(self, path: str, params: dict[str, Any], need_key: bool = True) -> dict:
+    def _get(self, path: str, params: dict[str, Any], need_key: bool = True, unknown_symbol: str | None = None) -> dict:
         if need_key and not self._has_key:
             raise MarketDataError("TRADIER_BROKER_KEY is not set")
         for attempt in range(1, 5):
@@ -84,6 +101,8 @@ class TradierMarketData:
                 if resp.status_code == 200:
                     return resp.json()
                 if resp.status_code not in RETRY_STATUSES or attempt == 4:
+                    if unknown_symbol and resp.status_code == 400 and _symbol_not_found(resp.text, unknown_symbol):
+                        raise UnknownSymbolError(unknown_symbol, f"Tradier {path}: HTTP 400 {resp.text[:200]}")
                     raise MarketDataError(f"Tradier {path}: HTTP {resp.status_code} {resp.text[:200]}")
             _time.sleep(min(2**attempt, 10))
         raise AssertionError("unreachable")
@@ -137,6 +156,7 @@ class TradierMarketData:
                 "start": start.astimezone(NY).strftime("%Y-%m-%d %H:%M"),
                 "end": end.astimezone(NY).strftime("%Y-%m-%d %H:%M"),
             },
+            unknown_symbol=symbol,
         )
         series = data.get("series")
         bars = {}
