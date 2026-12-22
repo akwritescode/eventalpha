@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.2](https://github.com/akwritescode/eventalpha/compare/v0.15.1...v0.15.2) (2026-12-22)
+
+
+### Bug fixes
+
+* **signals:** isolate SPX issuer-weighted news pressure ([#57](https://github.com/akwritescode/eventalpha/issues/57)) ([b7b34c3](https://github.com/akwritescode/eventalpha/commit/b7b34c39adc9db5c5ebdb22f713eee178f221c6c))
+
 ## [0.15.1](https://github.com/akwritescode/eventalpha/compare/v0.15.0...v0.15.1) (2026-12-16)
 
 
