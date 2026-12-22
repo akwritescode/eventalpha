@@ -424,3 +424,64 @@ def test_minute_volume_is_tolerant(value, expected):
     from eventalpha.marketdata.providers.tradier import _volume
 
     assert _volume(value) == expected
+
+
+def _timesales_status(status: int, text: str):
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(status, text=text)
+
+    return httpx.MockTransport(handler), calls
+
+
+_MINUTE_RANGE = (datetime(2025, 6, 10, 14, 24, tzinfo=UTC), datetime(2025, 6, 10, 14, 26, tzinfo=UTC))
+
+
+@pytest.mark.parametrize("period", ["", "."])
+@pytest.mark.parametrize("symbol", ["AKE", "GTXI"])
+def test_tradier_minute_bars_unknown_symbol_is_typed(symbol, period):
+    # Production body (parent-confirmed): "Invalid parameter, AKE: symbol not found." -- the
+    # single trailing period is optional so the bare form still matches.
+    from eventalpha.marketdata.base import UnknownSymbolError
+
+    mock, calls = _timesales_status(400, "Invalid parameter, " + symbol + ": symbol not found" + period)
+    md = TradierMarketData("k", transport=mock)
+    with pytest.raises(UnknownSymbolError) as err:
+        md.minute_bars(symbol, *_MINUTE_RANGE)
+    assert isinstance(err.value, MarketDataError) and err.value.symbol == symbol
+    assert len(calls) == 1  # a 400 is not retried
+
+
+@pytest.mark.parametrize(
+    ("status", "text"),
+    [
+        (400, "Invalid parameter, interval: bad value"),  # generic 400
+        (400, "Invalid parameter, GTXI: symbol not found"),  # not the symbol requested
+        (400, "Invalid parameter, GTXI: symbol not found."),
+        (400, "Invalid parameter, AKEX: symbol not found"),
+        (400, "Invalid parameter, AKEX: symbol not found."),
+        (400, "Invalid parameter, AKE: symbol not found.."),  # one literal period at most
+        (400, "Invalid parameter, AKE: symbol not found!"),
+        (400, "Invalid parameter, AKE: symbol not found. retry later"),
+        (401, "Invalid access token"),
+        (429, "Invalid parameter, AKE: symbol not found"),
+        (503, "Service unavailable"),
+    ],
+)
+def test_tradier_minute_bars_other_errors_stay_generic(monkeypatch, status, text):
+    from eventalpha.marketdata.base import UnknownSymbolError
+    from eventalpha.marketdata.providers import tradier
+
+    monkeypatch.setattr(tradier._time, "sleep", lambda _: None)
+    mock, _ = _timesales_status(status, text)
+    md = TradierMarketData("k", transport=mock)
+    with pytest.raises(MarketDataError) as err:
+        md.minute_bars("AKE", *_MINUTE_RANGE)
+    assert not isinstance(err.value, UnknownSymbolError)
+
+
+def test_tradier_minute_bars_empty_series_is_not_unknown():
+    md = TradierMarketData("k", transport=transport({"/markets/timesales": {"series": "null"}}))
+    assert md.minute_bars("AKE", *_MINUTE_RANGE) == []

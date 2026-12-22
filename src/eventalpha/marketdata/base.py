@@ -15,6 +15,15 @@ class MarketDataError(Exception):
     """A provider call failed (after its own retries)."""
 
 
+class UnknownSymbolError(MarketDataError):
+    """The provider explicitly said it does not know the requested symbol. Not transient:
+    retrying returns the same answer, so collectors may skip the symbol and report it."""
+
+    def __init__(self, symbol: str, message: str) -> None:
+        super().__init__(message)
+        self.symbol = symbol
+
+
 @dataclass(frozen=True)
 class Quote:
     symbol: str
