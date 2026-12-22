@@ -8,11 +8,21 @@ from typing import Any
 
 from sqlalchemy import Engine, text
 
+# Point-in-time, fail closed: each article's latest score *as of* the window end (`:end`), so a
+# rescoring after the signal ran can't change what a replay sees (ties broken by model + questions
+# version). The warehouse keeps only the current version of each row: an article revision
+# overwrites its CIK, tickers, title, URL, body and publication time (bumping `updated_at`, not
+# `ingested_at`), and a same-model rescore overwrites the score and its `scored_at`. Those
+# overwritten versions cannot be reconstructed, so a replay excludes any article revised after
+# `:end` (`updated_at <= :end`) and any score (re)written after it. Historical replays are
+# therefore conservative (they may see fewer articles than the live run did), not a perfect
+# reproduction.
 LATEST_SCORES = """
     latest_scores AS (
         SELECT DISTINCT ON (article_id) *
         FROM article_scores
-        ORDER BY article_id, scored_at DESC
+        WHERE scored_at <= :end
+        ORDER BY article_id, scored_at DESC, model DESC, questions_version DESC
     )"""
 
 
@@ -43,7 +53,8 @@ def scored_articles(engine: Engine, start: datetime, end: datetime) -> list[Scor
                s.sentiment, s.sentiment_score, s.materiality, s.company_specific, s.events
         FROM articles a JOIN latest_scores s ON s.article_id = a.id
         WHERE a.published_at > :start AND a.published_at <= :end
-        ORDER BY a.published_at""")
+          AND a.ingested_at <= :end AND a.updated_at <= :end
+        ORDER BY a.published_at, a.id""")
     with engine.connect() as conn:
         return [ScoredArticle(**dict(r._mapping)) for r in conn.execute(sql, {"start": start, "end": end})]
 
@@ -51,7 +62,9 @@ def scored_articles(engine: Engine, start: datetime, end: datetime) -> list[Scor
 def unscored_count(engine: Engine, start: datetime, end: datetime) -> int:
     sql = text("""SELECT count(*) FROM articles a
                   WHERE a.published_at > :start AND a.published_at <= :end
-                    AND NOT EXISTS (SELECT 1 FROM article_scores s WHERE s.article_id = a.id)""")
+                    AND a.ingested_at <= :end AND a.updated_at <= :end
+                    AND NOT EXISTS (SELECT 1 FROM article_scores s
+                                    WHERE s.article_id = a.id AND s.scored_at <= :end)""")
     with engine.connect() as conn:
         return int(conn.execute(sql, {"start": start, "end": end}).scalar_one())
 

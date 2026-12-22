@@ -121,8 +121,47 @@ inputs, and print how fresh each input was. They're research signals, not advice
 
 | Time (ET) | Signal | Contents |
 |---|---|---|
-| 09:15 | Premarket | Companies with material news since the last close (ranked by materiality × sentiment strength), insider open-market buying (clusters), today's earnings and macro releases, CPI surprise vs the Cleveland Fed nowcast on CPI days, premarket moves |
-| 16:45 (13:45 on early closes) | SPX overnight | Top-100 S&P 500 news weighted by market-cap weight, breadth of company news, next session's macro calendar and earnings, closing moves in SPX, VIX, rates, credit, oil, dollar |
+| 09:15 | Premarket | SPX premarket news pressure on the selected universe (below), its covered issuers' strongest stories, insider open-market buying (clusters) and today's earnings for universe members, macro releases, CPI surprise vs the Cleveland Fed nowcast on CPI days, premarket moves |
+| 16:45 (13:45 on early closes) | SPX overnight | SPX overnight news pressure on the selected universe (below), next session's macro calendar and universe earnings, closing moves in SPX, VIX, rates, credit, oil, dollar |
+
+### SPX news pressure (`methodology_version: spx_issuer_v2`)
+
+Both signals use one scoring rule over the **selected universe**: the 100 largest S&P 500
+companies in `config/spx_universe.yaml`, with weights that are each company's share of those
+100 companies' combined cap (an approximation, not S&P's licensed index weights).
+
+1. An article qualifies if its scores (the latest scored at or before the window end, from an
+   article ingested at or before it) have materiality ≥ 1.5 and company-specific ≥ 0.8.
+   Non-finite or out-of-range scores are excluded.
+2. It's matched to one issuer: a CIK (leading zeros ignored) decides, so a nonmember CIK is
+   excluded even if it mentions a member's ticker. Without a CIK the tickers must name exactly
+   one issuer (share classes such as GOOGL/GOOG count once); multi-issuer articles are dropped.
+   Stories and premarket ticker entries display the resolved issuer's CIK and tickers. The
+   article's own (possibly conflicting) values are kept as `article_cik`/`article_tickers`.
+3. Per issuer, repeats of the same story (same canonical URL or normalized title) count once,
+   keeping the latest publication (then lowest id). The issuer's tone is the materiality-weighted
+   mean sentiment of its stories, one contribution per issuer. Neutral (0) news counts as coverage.
+4. **News pressure** = Σ(issuer weight × issuer tone) over covered issuers ÷ Σ weight of *all*
+   selected issuers. Issuers without qualifying news contribute nothing: one small company's
+   news can't read as a full-index +1. **Observed news tone** (covered issuers only) is in the
+   payload separately. With no covered issuer the score is empty (no read) and coverage is 0;
+   there is no fallback to news about other companies.
+
+The `confidence` column keeps its name for compatibility but, for v2 rows, stores **coverage of
+the selected universe**: covered cap weight ÷ total selected cap weight. It's a data-coverage
+share, not a probability, and the score is a news-pressure summary, not a forecast of the next
+session. The 100 selected companies are not "90% of the index": their share of the full S&P 500
+cap isn't measured, so full-index coverage is reported as unknown unless the universe file
+supplies a validated `full_index_cap_share` (0-1). Rows written before v2 keep their legacy
+payloads and render as before.
+
+**Replays fail closed, they are not exact reproductions.** The warehouse stores only the current
+version of each article and score. A revision overwrites an article's body, title, URL, CIK,
+tickers and publication time (`updated_at` moves, `ingested_at` doesn't), and a rescore with the
+same model and questions version overwrites the score and its `scored_at`. Those earlier versions
+can't be reconstructed, so a signal replayed `as_of` a past moment drops every article updated
+after that moment and every score (re)written after it. If a score was overwritten, its article
+counts as unscored. A replay can therefore see fewer articles than the original run did.
 
 The day around them: 00:15 session calendar · 00:30 tickers · 01:00 SEC daily runs (Form 4,
 13F, 10-K/Q, 8-K reconciliation) · 06:00 calendars · every 15 min 06:00-20:00 intraday SEC filings
