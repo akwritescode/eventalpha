@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.3](https://github.com/akwritescode/eventalpha/compare/v0.15.2...v0.15.3) (2026-12-22)
+
+
+### Bug fixes
+
+* **pipeline:** handle unavailable symbols and restore mapped failure alerts ([#63](https://github.com/akwritescode/eventalpha/issues/63)) ([d66a083](https://github.com/akwritescode/eventalpha/commit/d66a083ace8de0552b69daed8b4e6e87a841a2e5))
+
 ## [0.15.2](https://github.com/akwritescode/eventalpha/compare/v0.15.1...v0.15.2) (2026-12-22)
 
 
