@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from eventalpha.signals.build import Signal
+from eventalpha.signals.build import METHODOLOGY_VERSION, Signal
 
 NY = ZoneInfo("America/New_York")
 
@@ -49,7 +49,47 @@ def _freshness(signal: Signal) -> str:
     )
 
 
+def _is_v2(s: Signal) -> bool:
+    return s.payload.get("methodology_version") == METHODOLOGY_VERSION
+
+
+def _v2_header(s: Signal, label: str) -> list[str]:
+    p = s.payload
+    cov = p["coverage"]
+    full = cov.get("full_index_coverage")
+    direction = _dir(s.score) if s.score is not None else "⚪ no read (no qualifying news on selected issuers)"
+    tone = p["components"].get("observed_news_tone")
+    return [
+        f"<b>{label} · {s.session_date:%a %b %d}</b>",
+        f"{direction}" + (f" · covered-issuer tone {tone:+.2f}" if tone is not None else ""),
+        f"Coverage of selected universe {cov['selected_universe_coverage']:.0%} of cap weight "
+        f"({cov['covered_issuers']}/{cov['selected_issuers']} issuers) · "
+        + (f"full-index coverage {full:.0%}" if full is not None else "full-index coverage unknown"),
+    ]
+
+
+def _v2_issuers(p: dict[str, Any], n: int = 5) -> list[str]:
+    lines = []
+    for i in p["issuers"][:n]:
+        top = i["stories"][0]
+        more = f" (+{len(i['stories']) - 1} more)" if len(i["stories"]) > 1 else ""
+        lines.append(
+            f"• {_e(i['company'])} [{_e('/'.join(i['tickers']))}] ({i['cap_weight']:.1f}% wt): tone {i['tone']:+.2f}, "
+            f"mat {top['materiality']:.1f}: {_e(top['title'][:90])}{more}"
+        )
+    return lines
+
+
+def _v2_counts(p: dict[str, Any]) -> str:
+    c = p["counts"]
+    return f"news: {c['stories']} stories on selected issuers" + (
+        f", <b>{c['unscored']} not yet scored</b>" if c["unscored"] else ""
+    )
+
+
 def render_spx_overnight(s: Signal) -> str:
+    if _is_v2(s):
+        return _render_spx_overnight_v2(s)
     p = s.payload
     lines = [
         f"<b>SPX overnight · {s.session_date:%a %b %d}</b>",
@@ -83,14 +123,45 @@ def render_spx_overnight(s: Signal) -> str:
     return "\n".join(lines)
 
 
-def render_premarket(s: Signal) -> str:
+def _render_spx_overnight_v2(s: Signal) -> str:
     p = s.payload
     lines = [
-        f"<b>Premarket · {s.session_date:%a %b %d}</b>",
-        f"news tone {_dir(s.score)} · {p['counts']['companies']} companies with material news"
-        + (f", <b>{p['counts']['unscored']} not yet scored</b>" if p["counts"]["unscored"] else ""),
-        f"premarket: {_moves(p['premarket_moves'], ('SPY', 'QQQ', 'IWM', 'TLT', 'USO', 'UUP'))}",
+        *_v2_header(s, "SPX overnight news pressure"),
+        f"close: {_moves(p['market_close'], ('SPX', 'VIX', 'TLT', 'USO', 'UUP', 'HYG'))}",
+        _v2_counts(p),
+        *_v2_issuers(p),
     ]
+    if p["earnings_today"]:
+        lines.append("reported today: " + ", ".join(e["ticker"] for e in p["earnings_today"]))
+    if p["earnings_next_session"]:
+        lines.append("report next session: " + ", ".join(e["ticker"] for e in p["earnings_next_session"]))
+    if p["macro_next_session"]:
+        flag = "⚠️ " if p["macro_risk_next_session"] else ""
+        lines.append(
+            flag
+            + "next session: "
+            + " · ".join(f"{m['time'] or 'date only'} {_e(m['title'])}" for m in p["macro_next_session"])
+        )
+    lines.append(_freshness(s))
+    lines.append("<i>News-pressure summary, not a forecast or probability. Research signal, not advice.</i>")
+    return "\n".join(lines)
+
+
+def render_premarket(s: Signal) -> str:
+    p = s.payload
+    if _is_v2(s):
+        lines = [
+            *_v2_header(s, "SPX premarket news pressure"),
+            _v2_counts(p),
+            f"premarket: {_moves(p['premarket_moves'], ('SPY', 'QQQ', 'IWM', 'TLT', 'USO', 'UUP'))}",
+        ]
+    else:
+        lines = [
+            f"<b>Premarket · {s.session_date:%a %b %d}</b>",
+            f"news tone {_dir(s.score)} · {p['counts']['companies']} companies with material news"
+            + (f", <b>{p['counts']['unscored']} not yet scored</b>" if p["counts"]["unscored"] else ""),
+            f"premarket: {_moves(p['premarket_moves'], ('SPY', 'QQQ', 'IWM', 'TLT', 'USO', 'UUP'))}",
+        ]
     for c in p["cpi_surprise"]:
         lines.append(
             f"📊 {c['measure'].upper()} {c['period']}: {c['actual_mom']:+.2f}% m/m vs nowcast "

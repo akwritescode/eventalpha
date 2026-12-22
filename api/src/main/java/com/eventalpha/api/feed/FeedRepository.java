@@ -178,14 +178,43 @@ class FeedRepository {
                 .list();
     }
 
-    private FeedItem signal(String type, LocalDate session, Instant at, Double score, Double confidence, JsonNode p) {
+    static final String SPX_ISSUER_V2 = "spx_issuer_v2";
+    static final String COVERAGE_COMPONENT = "Selected-universe news coverage";
+
+    FeedItem signal(String type, LocalDate session, Instant at, Double score, Double confidence, JsonNode p) {
         String direction = score == null ? "No read" : score > 0.15 ? "Bullish" : score < -0.15 ? "Bearish" : "Neutral";
         List<Contributor> contributors = new ArrayList<>();
         Map<String, Object> components = new LinkedHashMap<>();
         String title;
         String summary;
         int contributing;
-        if ("spx_overnight".equals(type)) {
+        if (SPX_ISSUER_V2.equals(p.path("methodology_version").asString(""))) {
+            // Issuer-level news pressure on the selected universe; `confidence` holds covered cap share.
+            JsonNode c = p.path("components");
+            JsonNode cov = p.path("coverage");
+            components.put("News pressure", num(c.path("news_pressure")));
+            components.put("Observed news tone", num(c.path("observed_news_tone")));
+            components.put(COVERAGE_COMPONENT, num(c.path("selected_universe_coverage")));
+            contributing = p.path("counts").path("stories").asInt(0);
+            String when = "spx_overnight".equals(type) ? "overnight" : "premarket";
+            title = "SPX " + when + " news pressure · " + direction;
+            int covered = cov.path("covered_issuers").asInt(0);
+            int selected = cov.path("selected_issuers").asInt(0);
+            Double share = num(cov.path("selected_universe_coverage"));
+            Double full = num(cov.path("full_index_coverage"));
+            List<String> parts = new ArrayList<>();
+            parts.add(covered + " of " + selected + " selected issuers with material company news"
+                    + (share == null ? "" : String.format(Locale.ROOT, " (%.0f%% of selected-universe cap)", share * 100))
+                    + (full == null ? "; full-index coverage unknown"
+                            : String.format(Locale.ROOT, "; %.0f%% of full-index cap", full * 100)));
+            if ("spx_overnight".equals(type)) {
+                List<String> macro = new ArrayList<>();
+                p.path("macro_next_session").forEach(m -> macro.add(m.path("title").asString("")));
+                if (!macro.isEmpty()) parts.add("next session: " + String.join(", ", macro));
+            }
+            summary = String.join("; ", parts) + ". News-pressure summary, not a forecast.";
+            p.path("issuers").forEach(i -> i.path("stories").forEach(a -> contributors.add(contributor(a))));
+        } else if ("spx_overnight".equals(type)) {
             JsonNode c = p.path("components");
             JsonNode counts = p.path("counts");
             int universeSize = p.path("universe_size").asInt(50);

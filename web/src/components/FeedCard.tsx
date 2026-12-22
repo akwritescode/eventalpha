@@ -9,6 +9,8 @@ import { TickerPill } from './TickerPill';
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const pct = (x: number | null | undefined) => (x == null ? '—' : `${Math.round(x * 100)}%`);
+/** Component name the API sets on spx_issuer_v2 signals (FeedRepository.COVERAGE_COMPONENT). */
+export const COVERAGE_COMPONENT = 'Selected-universe news coverage';
 const fmt = (v: number | null, unit: string, signed = false) =>
   v == null ? '—' : `${signed && v > 0 ? '+' : ''}${unit === 'K' ? v.toLocaleString('en-US') : v.toFixed(unit === '%' ? 2 : 1)}${unit === 'K' ? 'K' : unit === '%' ? '%' : ''}`;
 
@@ -41,6 +43,8 @@ export const FeedCard: React.FC<{ item: FeedItem; related: Related; fresh: boole
   const m = item.macro;
   const sentiment = c?.sentiment ?? (sig?.score == null ? undefined : sig.score > 0.15 ? 'bullish' : sig.score < -0.15 ? 'bearish' : 'neutral');
   const confidence = c?.confidence ?? sig?.confidence ?? null;
+  // spx_issuer_v2 signals store covered selected-universe cap share in `confidence`, not a probability.
+  const confidenceLabel = sig && COVERAGE_COMPONENT in (sig.components ?? {}) ? 'Coverage of selected universe' : 'Confidence';
   const hasForecast = m?.rows.some((r) => r.forecast != null);
 
   return (
@@ -99,7 +103,7 @@ export const FeedCard: React.FC<{ item: FeedItem; related: Related; fresh: boole
         {sentiment && (
           <Pill tone={T.tone[sentiment as 'bullish' | 'bearish' | 'neutral']}>{sig ? sentiment.toUpperCase() : cap(sentiment)}</Pill>
         )}
-        {confidence != null && <Pill>Confidence {pct(confidence)}</Pill>}
+        {confidence != null && <Pill>{confidenceLabel} {pct(confidence)}</Pill>}
         {item.tickers.slice(0, 4).map((t) => <TickerPill key={t} ticker={t} />)}
       </Stack>
 
@@ -164,7 +168,7 @@ export const FeedCard: React.FC<{ item: FeedItem; related: Related; fresh: boole
               <Stack direction="row" spacing={2} sx={{ flexWrap: 'wrap' }}>
                 {Object.entries(sig.components).map(([k, v]) => (
                   <Typography key={k} sx={{ fontSize: '0.84rem' }}>
-                    {k}: <Num>{v == null ? 'none' : v.toFixed(2)}</Num>
+                    {k}: <Num>{v == null ? 'none' : k === COVERAGE_COMPONENT ? pct(v) : v.toFixed(2)}</Num>
                   </Typography>
                 ))}
               </Stack>

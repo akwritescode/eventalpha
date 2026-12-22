@@ -105,6 +105,124 @@ def test_scoring_queue_takes_mostly_newest_but_drains_the_oldest(engine: Engine)
     assert picked == [by_n["item-7"], by_n["item-6"], by_n["item-5"], by_n["item-0"]]
 
 
+def score(article_id: int, model: str, value: float, scored_at: datetime) -> dict:
+    bull, bear = max(value, 0.0), max(-value, 0.0)
+    return {
+        "article_id": article_id,
+        "model": model,
+        "questions_version": QV,
+        "sentiment": "bullish" if value > 0 else "bearish",
+        "p_bullish": bull,
+        "p_bearish": bear,
+        "p_neutral": 1 - bull - bear,
+        "sentiment_score": value,
+        "sentiment_confidence": 0.9,
+        "materiality": 2.0,
+        "materiality_confidence": 0.9,
+        "company_specific": 0.95,
+        "events": {},
+        "input_tokens": None,
+        "scored_at": scored_at,
+    }
+
+
+def test_signal_inputs_are_point_in_time_at_the_window_end(engine: Engine):
+    start = datetime(2026, 11, 12, 21, tzinfo=UTC)
+    end = datetime(2026, 11, 13, 21, 45, tzinfo=UTC)
+    before, after = end - timedelta(hours=1), end + timedelta(hours=1)
+    published = {
+        1: before,  # scored bullish before the cutoff, rescored bearish after it
+        2: before,  # scored in time but ingested after the cutoff
+        3: before,  # only scored after the cutoff: unscored as of `end`
+        4: end,  # published, ingested and scored exactly at the cutoff: inclusive
+        5: start,  # published exactly at the window start: exclusive
+        6: before,  # unscored and ingested after the cutoff
+    }
+    db.upsert_articles(engine, [article(n, t) for n, t in published.items()])
+    with engine.begin() as conn:
+        ids = dict(conn.execute(text("SELECT source_id, id FROM articles")).tuples().all())
+        a = {n: ids[f"item-{n}"] for n in published}
+        ingested = {n: before for n in published} | {2: after, 6: after, 4: end}
+        for n, t in ingested.items():  # unrevised rows: updated_at == ingested_at
+            conn.execute(
+                text("UPDATE articles SET ingested_at = :t, updated_at = :t WHERE id = :id"), {"t": t, "id": a[n]}
+            )
+    db.upsert_scores(
+        engine,
+        [
+            score(a[1], MODEL, 0.8, before),
+            score(a[1], "fake:model-2", -0.8, after),
+            score(a[2], MODEL, 0.5, before),
+            score(a[3], MODEL, 0.5, after),
+            score(a[4], MODEL, 0.3, end),
+        ],
+    )
+
+    got = {s.id: s.sentiment_score for s in inputs.scored_articles(engine, start, end)}
+    assert got == {a[1]: pytest.approx(0.8), a[4]: pytest.approx(0.3)}
+    assert inputs.unscored_count(engine, start, end) == 1  # only item 3
+    # After the rescore, a replay with a later cutoff sees the newer, opposite score.
+    later = {s.id: s.sentiment_score for s in inputs.scored_articles(engine, start, after)}
+    assert later[a[1]] == pytest.approx(-0.8)
+
+
+def _age(engine: Engine, article_id: int, t: datetime) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text("UPDATE articles SET ingested_at = :t, updated_at = :t WHERE id = :id"), {"t": t, "id": article_id}
+        )
+
+
+def test_same_model_rescore_after_cutoff_fails_closed(engine: Engine):
+    """A same model + questions version rescore overwrites the old score (and its scored_at): the
+    score live at the cutoff is gone, so a replay must drop it, not leak the later one."""
+    end = datetime(2026, 11, 13, 21, 45, tzinfo=UTC)
+    start, before, after = end - timedelta(days=1), end - timedelta(hours=1), end + timedelta(hours=1)
+    db.upsert_articles(engine, [article(1, before)])
+    with engine.connect() as conn:
+        aid = conn.execute(text("SELECT id FROM articles")).scalar_one()
+    _age(engine, aid, before)
+
+    db.upsert_scores(engine, [score(aid, MODEL, 0.8, before)])
+    assert [s.sentiment_score for s in inputs.scored_articles(engine, start, end)] == [pytest.approx(0.8)]
+    assert inputs.unscored_count(engine, start, end) == 0
+
+    db.upsert_scores(engine, [score(aid, MODEL, -0.8, after)])  # same PK: overwrites in place
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM article_scores")).scalar_one() == 1
+    assert inputs.scored_articles(engine, start, end) == []  # neither 0.8 (lost) nor -0.8 (future)
+    assert inputs.unscored_count(engine, start, end) == 1
+    assert [s.sentiment_score for s in inputs.scored_articles(engine, start, after)] == [pytest.approx(-0.8)]
+
+
+def test_article_revised_after_cutoff_fails_closed(engine: Engine):
+    """An upsert revision overwrites body/CIK/tickers/title/published_at and bumps updated_at but
+    keeps ingested_at: the version live at the cutoff is gone, so a replay excludes the article."""
+    end = datetime.now(UTC) - timedelta(hours=1)  # the revision's updated_at = now() is after it
+    start, before = end - timedelta(days=1), end - timedelta(hours=2)
+    db.upsert_articles(engine, [article(1, before)])
+    with engine.connect() as conn:
+        aid = conn.execute(text("SELECT id FROM articles")).scalar_one()
+    _age(engine, aid, before)
+    db.upsert_scores(engine, [score(aid, MODEL, 0.5, before)])
+    assert [s.id for s in inputs.scored_articles(engine, start, end)] == [aid]
+
+    revised = article(1, before + timedelta(minutes=30), body="corrected").model_copy(
+        update={"title": "Item 1 (corrected)", "cik": "0001045810", "tickers": ["NVDA"]}
+    )
+    assert db.upsert_articles(engine, [revised]) == {"inserted": 0, "updated": 1}
+    with engine.connect() as conn:
+        row = conn.execute(text("SELECT ingested_at, updated_at, cik, tickers FROM articles")).one()
+    assert row.ingested_at == before and row.updated_at > end
+    assert (row.cik, row.tickers) == ("0001045810", ["NVDA"])
+
+    assert inputs.scored_articles(engine, start, end) == []
+    assert inputs.unscored_count(engine, start, end) == 0  # excluded entirely, not counted unscored
+    now = datetime.now(UTC) + timedelta(minutes=1)
+    got = inputs.scored_articles(engine, start, now)
+    assert [(s.id, s.cik, s.tickers, s.title) for s in got] == [(aid, "0001045810", ["NVDA"], "Item 1 (corrected)")]
+
+
 def insider(acc: str, owner: str, traded: date, filed: datetime, ticker: str = "AAON") -> dict:
     return {
         "accession": acc,
