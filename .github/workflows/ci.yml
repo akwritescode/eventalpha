@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:  # dependabot-lockfile.yml starts this on the commits it pushes
+    inputs:
+      base:
+        description: Check commit messages and secrets from this commit (exclusive) to the branch head
+        required: true
 
 # Least privilege: read-only token for every job unless it asks for more (images: packages).
 # Actions are pinned to commit SHAs (tags can be moved); Dependabot keeps the pins current.
@@ -20,7 +25,7 @@ jobs:
           fetch-depth: 0
       - name: Commit messages follow Conventional Commits
         env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || inputs.base || github.event.before }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: |
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
@@ -31,7 +36,7 @@ jobs:
           ./scripts/check-commit-msg.sh --range "$range"
       - name: No secrets in the pushed commits (gitleaks)
         env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || inputs.base || github.event.before }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
         run: |
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
