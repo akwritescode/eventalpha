@@ -1,0 +1,67 @@
+name: dependabot-lockfile
+
+# Dependabot runs a newer npm than CI and Vercel (Node 22 / npm 10) and can write a
+# web/package-lock.json that npm 10's `npm ci` rejects. When that happens on a Dependabot PR,
+# this regenerates the lockfile with npm 10 and pushes it to the PR branch.
+on:
+  pull_request:
+    paths: [web/package.json, web/package-lock.json]
+
+permissions:
+  contents: write  # push the lockfile commit
+  actions: write   # start ci and pr-title on that commit
+
+concurrency:
+  group: dependabot-lockfile-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  lockfile:
+    # The PR's author, not github.actor: a person can press "Update branch" on a Dependabot PR.
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 22  # same as the ci web job
+      - name: Regenerate the lockfile if npm ci rejects it
+        id: fix
+        # --ignore-scripts: this job's token can write, so never run package code here.
+        run: |
+          if npm ci --dry-run --ignore-scripts > /dev/null; then
+            echo "Lockfile is fine."
+            exit 0
+          fi
+          npm install --package-lock-only --ignore-scripts --no-audit
+          npm ci --dry-run --ignore-scripts > /dev/null
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      - name: Push it to the PR branch
+        if: steps.fix.outputs.changed == 'true'
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        # "[dependabot skip]" lets Dependabot keep rebasing the PR over this commit.
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "build(deps): regenerate web lockfile with npm 10" -m "[dependabot skip]" \
+            -- package-lock.json
+          git push origin "HEAD:refs/heads/$BRANCH"
+      - name: Start the required checks on the new commit
+        # Pushes made with GITHUB_TOKEN don't trigger workflows; workflow_dispatch does.
+        if: steps.fix.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          gh workflow run ci.yml --ref "$BRANCH" -f base="$BASE"
+          gh workflow run pr-title.yml --ref "$BRANCH" -f title="$TITLE"

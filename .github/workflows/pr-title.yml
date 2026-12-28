@@ -5,6 +5,11 @@ name: pr-title
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
+  workflow_dispatch:  # dependabot-lockfile.yml starts this on the commits it pushes
+    inputs:
+      title:
+        description: PR title to check
+        required: true
 
 permissions:
   contents: read
@@ -16,7 +21,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: PR title is a Conventional Commit
         env:
-          TITLE: ${{ github.event.pull_request.title }}
+          TITLE: ${{ github.event.pull_request.title || inputs.title }}
         run: |
           printf '%s\n' "$TITLE" > "$RUNNER_TEMP/title"
           ./scripts/check-commit-msg.sh "$RUNNER_TEMP/title"
