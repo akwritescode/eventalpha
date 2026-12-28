@@ -48,6 +48,6 @@
     "@testing-library/jest-dom": "6.9.1",
     "@testing-library/react": "16.3.3",
     "@types/jest": "27.5.2",
-    "@types/node": "^22.0.0"
+    "@types/node": "^22.20.8"
   }
 }
